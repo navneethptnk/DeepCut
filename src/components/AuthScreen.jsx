@@ -114,12 +114,60 @@ export function AuthScreen() {
 
   return (
     <div className="relative flex min-h-dvh flex-col items-center justify-center overflow-hidden bg-[#000000] px-4 pt-[calc(env(safe-area-inset-top)+2rem)] pb-[calc(env(safe-area-inset-bottom)+2rem)] text-white">
-      <img
-        src="/auth-bg.png"
-        alt=""
+      <svg
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 h-full w-full scale-[1.26] object-cover object-center opacity-60 select-none"
-      />
+        className="pointer-events-none fixed inset-0 h-full w-full select-none"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <defs>
+          <pattern id="auth-blueprint-grid" width="52" height="52" patternUnits="userSpaceOnUse">
+            <path
+              d="M 52 0.5 L 0.5 0.5 0.5 52"
+              fill="none"
+              stroke="#6EA6C0"
+              strokeOpacity="0.28"
+              strokeWidth="1"
+            />
+          </pattern>
+
+          <pattern
+            id="auth-halftone-dark"
+            width="6"
+            height="6"
+            patternUnits="userSpaceOnUse"
+            patternTransform="rotate(45)"
+          >
+            <rect width="6" height="6" fill="#080808" />
+            <circle cx="3" cy="3" r="1.15" fill="#E8380D" fillOpacity="0.48" />
+          </pattern>
+
+          <pattern
+            id="auth-halftone-red"
+            width="6"
+            height="6"
+            patternUnits="userSpaceOnUse"
+            patternTransform="rotate(45)"
+          >
+            <rect width="6" height="6" fill="#E8380D" />
+            <circle cx="3" cy="3" r="1.25" fill="#080808" fillOpacity="0.82" />
+          </pattern>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#000000" />
+        <rect width="100%" height="100%" fill="url(#auth-blueprint-grid)" />
+
+        <svg x="50%" y="50%" overflow="visible">
+          <g transform="rotate(-10.5)">
+            <rect x="-1800" y="-38" width="3600" height="76" fill="url(#auth-halftone-dark)" />
+            <rect x="-260" y="-38" width="520" height="76" fill="url(#auth-halftone-red)" />
+            <rect x="-1800" y="0" width="1540" height="22" fill="url(#auth-halftone-red)" />
+            <rect x="260" y="-22" width="1540" height="22" fill="url(#auth-halftone-red)" />
+            <rect x="-260" y="-11" width="520" height="22" fill="url(#auth-halftone-dark)" />
+            <rect x="-1800" y="-4" width="1540" height="8" fill="#060606" fillOpacity="0.85" />
+            <rect x="260" y="-4" width="1540" height="8" fill="#060606" fillOpacity="0.85" />
+          </g>
+        </svg>
+      </svg>
       <motion.div
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
