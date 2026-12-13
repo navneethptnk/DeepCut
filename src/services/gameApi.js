@@ -1,0 +1,477 @@
+const RAWG_BASE_URL = 'https://api.rawg.io/api'
+const WIKI_API_URL = 'https://en.wikipedia.org/w/api.php'
+const WIKIDATA_API_URL = 'https://www.wikidata.org/w/api.php'
+
+const WIKIDATA_ESRB_QIDS = {
+  Q14864327: 'EC',
+  Q14864328: 'E',
+  Q14864329: 'E10+',
+  Q14864330: 'T',
+  Q14864331: 'M',
+  Q14864332: 'AO',
+}
+
+const WIKIDATA_PLATFORM_QIDS = {
+  Q1406: 'PC',
+  Q63184502: 'PS5',
+  Q5014725: 'PS4',
+  Q98973368: 'Xbox Series X|S',
+  Q13361286: 'Xbox One',
+  Q19610114: 'Switch',
+  Q48263: 'Xbox 360',
+  Q10683: 'PS3',
+}
+
+const MOBILE_ONLY_QIDS = new Set(['Q48493', 'Q94', 'Q17517', 'Q215014'])
+
+const WIKIDATA_GAME_GENRE_QIDS = {
+  Q744038: 'RPG',
+  Q1422746: 'Action RPG',
+  Q270948: 'Action',
+  Q185029: 'FPS',
+  Q867123: 'Open World',
+  Q1547435: 'Survival Horror',
+  Q319221: 'Adventure',
+  Q828322: 'Platformer',
+  Q1145760: 'Stealth',
+  Q1289751: 'Strategy',
+  Q860750: 'Racing',
+  Q1165359: 'Fighting',
+  Q4393107: 'Soulslike',
+  Q1062003: 'Metroidvania',
+}
+
+function stripHtml(html) {
+  if (!html) return ''
+  return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
+async function fetchJsonWithTimeout(url, timeoutMs = 8000) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const response = await fetch(url, { signal: controller.signal })
+    if (!response.ok) {
+      const error = new Error(`HTTP ${response.status}`)
+      error.status = response.status
+      throw error
+    }
+    return await response.json()
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function resolveRawgKey(settings) {
+  const envRawg = import.meta.env.VITE_RAWG_API_KEY || ''
+  return (settings?.rawgApiKey || envRawg).trim()
+}
+
+function normalizeRawgEsrb(name) {
+  const n = String(name || '').toLowerCase()
+  if (n.includes('mature')) return 'M'
+  if (n.includes('teen')) return 'T'
+  if (n.includes('everyone 10')) return 'E10+'
+  if (n.includes('everyone')) return 'E'
+  if (n.includes('adults')) return 'AO'
+  return ''
+}
+
+function mapRawgPlatforms(platforms) {
+  const allowed = []
+  for (const entry of platforms || []) {
+    const name = entry?.platform?.name || ''
+    if (name === 'PC') allowed.push('PC')
+    else if (name === 'PlayStation 5') allowed.push('PS5')
+    else if (name === 'PlayStation 4') allowed.push('PS4')
+    else if (name === 'Xbox Series S/X') allowed.push('Xbox Series X|S')
+    else if (name === 'Xbox One') allowed.push('Xbox One')
+    else if (name === 'Nintendo Switch') allowed.push('Switch')
+  }
+  return Array.from(new Set(allowed))
+}
+
+async function searchRawgGames(query, apiKey) {
+  // Platform IDs: 4=PC, 187=PS5, 18=PS4, 186=Xbox Series S/X, 1=Xbox One (no iOS/Android)
+  const url = `${RAWG_BASE_URL}/games?key=${encodeURIComponent(apiKey)}&search=${encodeURIComponent(
+    query
+  )}&platforms=4,187,18,1,186&page_size=10`
+  const data = await fetchJsonWithTimeout(url)
+  return (data.results || [])
+    .filter((g) => g.background_image)
+    .slice(0, 8)
+    .map((g) => ({
+      uid: `rawg-game-${g.id}`,
+      source: 'rawg',
+      externalId: g.id,
+      mediaType: 'game',
+      title: g.name,
+      releaseYear: g.released ? g.released.slice(0, 4) : '',
+      certification: normalizeRawgEsrb(g.esrb_rating?.name),
+      platforms: mapRawgPlatforms(g.platforms),
+      genres: (g.genres || []).map((x) => x.name).slice(0, 3),
+      overview: '',
+      posterUrl: g.background_image,
+      backdropCardUrl: g.background_image,
+      backdropHeroUrl: g.background_image,
+    }))
+}
+
+async function fetchRawgDetails(id, apiKey) {
+  const url = `${RAWG_BASE_URL}/games/${encodeURIComponent(id)}?key=${encodeURIComponent(apiKey)}`
+  const g = await fetchJsonWithTimeout(url)
+  return {
+    id: `rawg-game-${g.id}`,
+    source: 'rawg',
+    externalId: g.id,
+    mediaType: 'game',
+    title: g.name,
+    releaseYear: g.released ? g.released.slice(0, 4) : '',
+    certification: normalizeRawgEsrb(g.esrb_rating?.name),
+    runtimeDisplay: g.playtime ? `${g.playtime}h avg` : '',
+    platforms: mapRawgPlatforms(g.platforms),
+    genres: (g.genres || []).map((x) => x.name).slice(0, 4),
+    overview: stripHtml(g.description_raw || g.description) || 'No synopsis available.',
+    cast: (g.developers || []).map((d) => d.name).slice(0, 3),
+    posterUrl: g.background_image || null,
+    backdropCardUrl: g.background_image || null,
+    backdropHeroUrl: g.background_image_additional || g.background_image || null,
+  }
+}
+
+async function searchSteamGames(query) {
+  const url = `/api/steam/storesearch/?term=${encodeURIComponent(query)}&l=english&cc=US`
+  const data = await fetchJsonWithTimeout(url, 6000)
+  const items = Array.isArray(data?.items) ? data.items : []
+
+  return items.slice(0, 8).map((entry) => {
+    const appId = entry.id
+    const verticalArt = `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/library_600x900_2x.jpg`
+    const landscapeArt = `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg`
+    const heroArt = `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/library_hero.jpg`
+    const platforms = ['PC']
+    return {
+      uid: `steam-game-${appId}`,
+      source: 'steam',
+      externalId: appId,
+      mediaType: 'game',
+      title: entry.name || 'Untitled',
+      releaseYear: '',
+      platforms,
+      overview: 'PC video game on Steam.',
+      posterUrl: verticalArt,
+      backdropCardUrl: landscapeArt,
+      backdropHeroUrl: heroArt,
+    }
+  })
+}
+
+async function fetchWikipediaGames(query) {
+  const url = `${WIKI_API_URL}?action=query&generator=search&gsrsearch=${encodeURIComponent(
+    `${query} video game`
+  )}&gsrlimit=6&prop=pageimages|extracts|pageprops&piprop=original|thumbnail&pithumbsize=1200&pilicense=any&exintro=1&explaintext=1&format=json&origin=*`
+  const data = await fetchJsonWithTimeout(url, 6000)
+  const pages = Object.values(data?.query?.pages || {})
+  pages.sort((a, b) => (a.index ?? 99) - (b.index ?? 99))
+
+  return pages
+    .filter((page) => {
+      const t = (page.title || '').toLowerCase()
+      const ex = (page.extract || '').toLowerCase()
+      const looksLikeMobileOnly =
+        (ex.includes('mobile game') || ex.includes('ios and android')) &&
+        !ex.includes('playstation') &&
+        !ex.includes('xbox') &&
+        !ex.includes('windows') &&
+        !ex.includes('pc')
+      return (
+        Boolean(page.thumbnail?.source || page.original?.source) &&
+        !t.includes('disambiguation') &&
+        !t.includes('(film)') &&
+        !t.includes('(soundtrack)') &&
+        !looksLikeMobileOnly &&
+        (ex.includes('video game') ||
+          ex.includes('role-playing') ||
+          ex.includes('action game') ||
+          ex.includes('playstation') ||
+          ex.includes('xbox') ||
+          ex.includes('windows'))
+      )
+    })
+    .slice(0, 5)
+    .map((page) => {
+      const cleanTitle = page.title.replace(/\s*\(video game\)\s*$/i, '').trim()
+      const extract = page.extract ? page.extract.split('\n')[0] : ''
+      const yearMatch = extract.match(/\b(19\d\d|20[0-3]\d)\b/)
+      const img = page.original?.source || page.thumbnail?.source || null
+      return {
+        uid: `wiki-game-${page.pageid}`,
+        source: 'wikipedia-game',
+        externalId: page.pageprops?.wikibase_item || String(page.pageid),
+        wikidataId: page.pageprops?.wikibase_item || '',
+        mediaType: 'game',
+        title: cleanTitle,
+        releaseYear: yearMatch ? yearMatch[1] : '',
+        platforms: [],
+        overview: extract,
+        posterUrl: img,
+        backdropCardUrl: img,
+        backdropHeroUrl: img,
+      }
+    })
+}
+
+async function fetchWikidataGameClaims(wikidataId, titleFallback) {
+  try {
+    let targetId = wikidataId
+    if (!targetId && titleFallback) {
+      const searchUrl = `${WIKIDATA_API_URL}?action=wbsearchentities&search=${encodeURIComponent(
+        titleFallback
+      )}&language=en&limit=4&format=json&origin=*`
+      const searchData = await fetchJsonWithTimeout(searchUrl, 5000)
+      const gameHit = (searchData?.search || []).find((hit) =>
+        (hit.description || '').toLowerCase().includes('video game')
+      )
+      targetId = gameHit?.id || ''
+    }
+    if (!targetId) return null
+
+    const entityUrl = `${WIKIDATA_API_URL}?action=wbgetentities&ids=${encodeURIComponent(
+      targetId
+    )}&props=claims&format=json&origin=*`
+    const data = await fetchJsonWithTimeout(entityUrl, 5000)
+    const claims = data?.entities?.[targetId]?.claims || {}
+
+    const esrbQid = claims.P852?.[0]?.mainsnak?.datavalue?.value?.id
+    const certification = (esrbQid && WIKIDATA_ESRB_QIDS[esrbQid]) || ''
+
+    const platformQids = (claims.P400 || [])
+      .map((c) => c?.mainsnak?.datavalue?.value?.id)
+      .filter(Boolean)
+    const platforms = []
+    for (const qid of platformQids) {
+      const mapped = WIKIDATA_PLATFORM_QIDS[qid]
+      if (mapped && !platforms.includes(mapped)) platforms.push(mapped)
+    }
+
+    const hasMobileOnly =
+      platformQids.length > 0 &&
+      platformQids.every((qid) => MOBILE_ONLY_QIDS.has(qid)) &&
+      platforms.length === 0
+
+    const genreQids = (claims.P136 || [])
+      .map((c) => c?.mainsnak?.datavalue?.value?.id)
+      .filter(Boolean)
+    const genres = []
+    for (const qid of genreQids) {
+      const mapped = WIKIDATA_GAME_GENRE_QIDS[qid]
+      if (mapped && !genres.includes(mapped)) genres.push(mapped)
+      if (genres.length >= 4) break
+    }
+
+    const pubTime = claims.P577?.[0]?.mainsnak?.datavalue?.value?.time || ''
+    const yearMatch = pubTime.match(/\+?(\d{4})/)
+    const releaseYear = yearMatch ? yearMatch[1] : ''
+
+    const devQids = (claims.P178 || [])
+      .map((c) => c?.mainsnak?.datavalue?.value?.id)
+      .filter(Boolean)
+      .slice(0, 2)
+    let developers = []
+    if (devQids.length > 0) {
+      const labelUrl = `${WIKIDATA_API_URL}?action=wbgetentities&ids=${encodeURIComponent(
+        devQids.join('|')
+      )}&props=labels&languages=en&format=json&origin=*`
+      const labelData = await fetchJsonWithTimeout(labelUrl, 4000).catch(() => null)
+      developers = devQids
+        .map((id) => labelData?.entities?.[id]?.labels?.en?.value)
+        .filter(Boolean)
+    }
+
+    return {
+      certification,
+      platforms,
+      hasMobileOnly,
+      genres,
+      releaseYear,
+      developers,
+    }
+  } catch {
+    return null
+  }
+}
+
+export async function searchGames(query, settings) {
+  const rawgKey = resolveRawgKey(settings)
+  if (rawgKey) {
+    try {
+      const results = await searchRawgGames(query, rawgKey)
+      if (results.length > 0) return { provider: 'rawg', results }
+    } catch {
+      // Fall through to zero-key Steam + Wikipedia pipeline
+    }
+  }
+
+  const [steamRes, wikiRes] = await Promise.allSettled([
+    searchSteamGames(query),
+    fetchWikipediaGames(query),
+  ])
+
+  const steam = steamRes.status === 'fulfilled' ? steamRes.value : []
+  const wiki = wikiRes.status === 'fulfilled' ? wikiRes.value : []
+
+  const seenTitles = new Set()
+  const merged = []
+
+  const pushUnique = (item) => {
+    const key = item.title.toLowerCase().replace(/[^a-z0-9]/g, '')
+    if (!key || seenTitles.has(key)) return
+    seenTitles.add(key)
+    merged.push(item)
+  }
+
+  steam.forEach(pushUnique)
+  wiki.forEach(pushUnique)
+
+  return { provider: 'public', results: merged.slice(0, 10) }
+}
+
+function mapSteamAgeToEsrb(reqAge) {
+  const age = Number(reqAge)
+  if (!age || Number.isNaN(age)) return ''
+  if (age >= 17) return 'M'
+  if (age >= 13) return 'T'
+  if (age >= 10) return 'E10+'
+  return 'E'
+}
+
+export async function fetchGameDetails(previewItem, settings) {
+  const rawgKey = resolveRawgKey(settings)
+  if (previewItem.source === 'rawg' && rawgKey) {
+    return fetchRawgDetails(previewItem.externalId, rawgKey)
+  }
+
+  if (previewItem.source === 'steam') {
+    const [steamRes, wdRes] = await Promise.allSettled([
+      fetchJsonWithTimeout(
+        `/api/steam/appdetails?appids=${encodeURIComponent(previewItem.externalId)}&l=english`,
+        6000
+      ),
+      fetchWikidataGameClaims('', previewItem.title),
+    ])
+
+    const steamData =
+      steamRes.status === 'fulfilled'
+        ? steamRes.value?.[String(previewItem.externalId)]?.data
+        : null
+    const wd = wdRes.status === 'fulfilled' ? wdRes.value : null
+
+    const releaseMatch = (steamData?.release_date?.date || '').match(/\b(19\d\d|20[0-3]\d)\b/)
+    const releaseYear = releaseMatch?.[1] || wd?.releaseYear || previewItem.releaseYear || ''
+    const genres =
+      steamData?.genres?.map((g) => g.description).filter(Boolean).slice(0, 4) ||
+      wd?.genres ||
+      []
+    const platforms = Array.from(new Set(['PC', ...(wd?.platforms || [])]))
+    const certification =
+      wd?.certification || mapSteamAgeToEsrb(steamData?.required_age) || ''
+    const developers =
+      (Array.isArray(steamData?.developers) && steamData.developers.length > 0
+        ? steamData.developers
+        : wd?.developers) || []
+
+    return {
+      id: previewItem.uid,
+      source: 'steam',
+      externalId: previewItem.externalId,
+      mediaType: 'game',
+      title: steamData?.name || previewItem.title,
+      releaseYear,
+      certification,
+      runtimeDisplay: '',
+      platforms,
+      genres,
+      overview:
+        stripHtml(steamData?.short_description) || previewItem.overview || 'No synopsis available.',
+      cast: developers.slice(0, 3),
+      posterUrl: previewItem.posterUrl,
+      backdropCardUrl: steamData?.header_image || previewItem.backdropCardUrl,
+      backdropHeroUrl: previewItem.backdropHeroUrl || steamData?.header_image,
+    }
+  }
+
+  const wd = await fetchWikidataGameClaims(previewItem.wikidataId, previewItem.title)
+  return {
+    id: previewItem.uid,
+    source: previewItem.source || 'wikipedia-game',
+    externalId: previewItem.externalId,
+    mediaType: 'game',
+    title: previewItem.title,
+    releaseYear: previewItem.releaseYear || wd?.releaseYear || '',
+    certification: wd?.certification || '',
+    runtimeDisplay: '',
+    platforms:
+      wd?.platforms?.length > 0
+        ? wd.platforms
+        : previewItem.platforms?.length > 0
+          ? previewItem.platforms
+          : ['PS5', 'PC'],
+    genres: wd?.genres?.length > 0 ? wd.genres : previewItem.genres || ['Action'],
+    overview: previewItem.overview || 'No synopsis available.',
+    cast: wd?.developers || [],
+    posterUrl: previewItem.posterUrl,
+    backdropCardUrl: previewItem.backdropCardUrl || previewItem.posterUrl,
+    backdropHeroUrl: previewItem.backdropHeroUrl || previewItem.posterUrl,
+  }
+}
+
+export async function enrichGameMetadata(draft, settings) {
+  const title = String(draft?.title || '').trim()
+  if (!title) return draft
+
+  try {
+    const searchRes = await searchGames(title, settings)
+    const candidates = Array.isArray(searchRes?.results) ? searchRes.results : []
+    if (candidates.length === 0) return draft
+
+    const targetTitle = title.toLowerCase()
+    const bestMatch =
+      candidates.find((c) => c.title.toLowerCase() === targetTitle && c.posterUrl) ||
+      candidates.find((c) => c.posterUrl) ||
+      candidates[0]
+
+    const details = await fetchGameDetails(bestMatch, settings)
+
+    return {
+      ...draft,
+      externalId: draft.externalId || details.externalId,
+      releaseYear: draft.releaseYear || details.releaseYear || '',
+      certification: draft.certification || details.certification || '',
+      platforms:
+        Array.isArray(draft.platforms) && draft.platforms.length > 0
+          ? draft.platforms
+          : details.platforms || ['PC'],
+      genres:
+        Array.isArray(draft.genres) && draft.genres.length > 0 && draft.source !== 'manual'
+          ? draft.genres
+          : details.genres?.length
+            ? details.genres
+            : draft.genres || ['Action'],
+      cast:
+        Array.isArray(draft.cast) && draft.cast.length > 0
+          ? draft.cast
+          : details.cast || [],
+      overview:
+        draft.overview && draft.overview !== 'Personal game archive entry.'
+          ? draft.overview
+          : details.overview || draft.overview || '',
+      posterUrl: draft.posterUrl || details.posterUrl || details.backdropCardUrl || null,
+      backdropCardUrl:
+        draft.backdropCardUrl || details.backdropCardUrl || details.posterUrl || draft.posterUrl || null,
+      backdropHeroUrl:
+        draft.backdropHeroUrl || details.backdropHeroUrl || details.posterUrl || draft.posterUrl || null,
+    }
+  } catch {
+    return draft
+  }
+}

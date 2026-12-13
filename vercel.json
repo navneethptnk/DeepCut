@@ -1,0 +1,16 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/imdb/:path*",
+      "destination": "https://v3.sg.media-imdb.com/:path*"
+    },
+    {
+      "source": "/api/steam/:path*",
+      "destination": "https://store.steampowered.com/api/:path*"
+    },
+    {
+      "source": "/games",
+      "destination": "/index.html"
+    }
+  ]
+}
