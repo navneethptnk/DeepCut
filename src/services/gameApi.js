@@ -162,6 +162,7 @@ async function searchSteamGames(query) {
       posterUrl: verticalArt,
       backdropCardUrl: landscapeArt,
       backdropHeroUrl: heroArt,
+      thumbFallback: entry.tiny_image || null,
     }
   })
 }

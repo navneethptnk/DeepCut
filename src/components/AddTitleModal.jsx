@@ -25,10 +25,12 @@ const GAME_PLATFORM_OPTIONS = ['PC', 'PS5', 'Xbox Series X|S', 'PS4', 'Xbox One'
 
 export function AddTitleModal({
   section = 'cinema',
+  initialBucketMode = false,
   settings,
   existingIds,
   onClose,
   onSaveTitle,
+  onSaveBucketList,
   onOpenSettings,
 }) {
   const isGames = section === 'games'
@@ -43,9 +45,10 @@ export function AddTitleModal({
   const [loadingDetail, setLoadingDetail] = useState(false)
   const [savingEntry, setSavingEntry] = useState(false)
   const [showMoreOptions, setShowMoreOptions] = useState(false)
+  const [saveToBucket, setSaveToBucket] = useState(initialBucketMode)
 
   const [ratingTier, setRatingTier] = useState('go_for_it')
-  const [dateWatched, setDateWatched] = useState(() => new Date().toISOString().slice(0, 10))
+  const [dateWatched, setDateWatched] = useState('')
   const [memoryNote, setMemoryNote] = useState('')
   const [customTags, setCustomTags] = useState([])
   const [tagInput, setTagInput] = useState('')
@@ -64,6 +67,7 @@ export function AddTitleModal({
   const [manualOverview, setManualOverview] = useState('')
 
   const searchInputRef = useRef(null)
+  const [viewportBox, setViewportBox] = useState(null)
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -71,10 +75,29 @@ export function AddTitleModal({
     }
     window.addEventListener('keydown', onKeyDown)
     document.body.style.overflow = 'hidden'
-    searchInputRef.current?.focus()
+    searchInputRef.current?.focus({ preventScroll: true })
+
+    const vv = window.visualViewport
+    const syncViewport = () => {
+      if (!vv) return
+      setViewportBox({
+        height: Math.round(vv.height),
+        offsetTop: Math.round(vv.offsetTop),
+      })
+    }
+    if (vv) {
+      syncViewport()
+      vv.addEventListener('resize', syncViewport)
+      vv.addEventListener('scroll', syncViewport)
+    }
+
     return () => {
       window.removeEventListener('keydown', onKeyDown)
       document.body.style.overflow = ''
+      if (vv) {
+        vv.removeEventListener('resize', syncViewport)
+        vv.removeEventListener('scroll', syncViewport)
+      }
     }
   }, [onClose])
 
@@ -170,7 +193,11 @@ export function AddTitleModal({
         : await enrichTitleMetadata(itemToSave, settings)
     }
 
-    onSaveTitle(itemToSave)
+    if (saveToBucket && onSaveBucketList) {
+      onSaveBucketList(itemToSave)
+    } else {
+      onSaveTitle(itemToSave)
+    }
     setSavingEntry(false)
     onClose()
   }
@@ -232,20 +259,43 @@ export function AddTitleModal({
       draft.overview = isGames ? 'Personal game archive entry.' : 'Personal archive entry.'
     }
 
-    onSaveTitle(draft)
+    if (saveToBucket && onSaveBucketList) {
+      onSaveBucketList(draft)
+    } else {
+      onSaveTitle(draft)
+    }
     setSavingEntry(false)
     onClose()
   }
 
   const renderLoggingFields = () => (
     <div className="space-y-4">
-      <div>
-        <label className="mb-2 block text-xs font-medium text-[#B3B3B3]">Your Verdict</label>
-        <VerdictSelector
-          value={ratingTier}
-          onChange={setRatingTier}
-          layoutId="add-verdict-pill"
-        />
+      {!saveToBucket && (
+        <div>
+          <label className="mb-2 block text-xs font-medium text-[#B3B3B3]">Your Verdict</label>
+          <VerdictSelector
+            value={ratingTier}
+            onChange={setRatingTier}
+            layoutId="add-verdict-pill"
+          />
+        </div>
+      )}
+
+      <div className="flex items-center justify-between border border-[#1A1A1A] bg-[#000000] px-3 py-2">
+        <span className="text-xs text-[#999999]">
+          {isGames ? 'Save to Bucket List (plan to play)' : 'Save to Bucket List (plan to watch)'}
+        </span>
+        <button
+          type="button"
+          onClick={() => setSaveToBucket((prev) => !prev)}
+          className={`border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+            saveToBucket
+              ? 'border-[#FF2A2A] bg-[#140505] text-white'
+              : 'border-[#242424] bg-[#000000] text-[#777777] hover:text-white'
+          }`}
+        >
+          {saveToBucket ? 'Bucket List' : 'Archive'}
+        </button>
       </div>
 
       <div>
@@ -285,14 +335,32 @@ export function AddTitleModal({
           >
             <div>
               <label className="mb-1.5 block text-xs font-medium text-[#B3B3B3]">
-                {isGames ? 'Date Played' : 'Date Watched'}
+                {isGames ? 'Date Played (optional)' : 'Date Watched (optional)'}
               </label>
-              <input
-                type="date"
-                value={dateWatched}
-                onChange={(e) => setDateWatched(e.target.value)}
-                className="w-full border border-[#2A2A2A] bg-[#000000] px-3 py-1.5 text-base text-white focus:border-[#FF2A2A] focus:outline-none sm:w-56 sm:text-sm"
-              />
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="date"
+                  value={dateWatched}
+                  onChange={(e) => setDateWatched(e.target.value)}
+                  className="w-full border border-[#2A2A2A] bg-[#000000] px-3 py-1.5 text-base text-white focus:border-[#FF2A2A] focus:outline-none sm:w-52 sm:text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => setDateWatched(new Date().toISOString().slice(0, 10))}
+                  className="border border-[#242424] bg-[#000000] px-2.5 py-1.5 text-xs font-medium text-[#CCCCCC] hover:border-[#FF2A2A] hover:text-white"
+                >
+                  Today
+                </button>
+                {dateWatched && (
+                  <button
+                    type="button"
+                    onClick={() => setDateWatched('')}
+                    className="border border-[#1A1A1A] bg-[#000000] px-2.5 py-1.5 text-xs font-medium text-[#777777] hover:text-white"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
             </div>
 
             <div>
@@ -382,7 +450,12 @@ export function AddTitleModal({
       exit={{ opacity: 0 }}
       transition={{ duration: 0.22, ease: EASE }}
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-[#000000]/85 px-3 py-6 sm:px-6 sm:py-10"
+      style={
+        viewportBox
+          ? { top: `${viewportBox.offsetTop}px`, height: `${viewportBox.height}px`, bottom: 'auto' }
+          : undefined
+      }
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-hidden bg-[#000000]/85 px-2.5 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-2.5 sm:items-center sm:px-6 sm:py-8"
     >
       <motion.div
         initial={{ opacity: 0, y: 14 }}
@@ -393,9 +466,9 @@ export function AddTitleModal({
         role="dialog"
         aria-modal="true"
         aria-label="Add Title to Archive"
-        className="my-auto w-full max-w-2xl border border-[#242424] bg-[#000000]"
+        className="flex max-h-full w-full max-w-2xl flex-col overflow-hidden border border-[#242424] bg-[#000000] sm:my-auto sm:max-h-[86dvh]"
       >
-        <div className="flex items-center justify-between border-b border-[#1A1A1A] px-5 py-4 sm:px-6">
+        <div className="flex shrink-0 items-center justify-between border-b border-[#1A1A1A] px-4 py-3.5 sm:px-6 sm:py-4">
           <div className="flex items-center gap-3">
             {selectedDetail && (
               <button
@@ -408,7 +481,13 @@ export function AddTitleModal({
               </button>
             )}
             <h2 className="font-display text-lg font-bold text-white sm:text-xl">
-              {selectedDetail ? selectedDetail.title : isGames ? 'Add Game' : 'Add Title'}
+              {selectedDetail
+                ? selectedDetail.title
+                : saveToBucket
+                  ? 'Add to Bucket List'
+                  : isGames
+                    ? 'Add Game'
+                    : 'Add Title'}
             </h2>
           </div>
 
@@ -423,7 +502,7 @@ export function AddTitleModal({
         </div>
 
         {!selectedDetail && (
-          <div className="flex border-b border-[#1A1A1A] bg-[#000000] px-5 sm:px-6">
+          <div className="flex shrink-0 border-b border-[#1A1A1A] bg-[#000000] px-4 sm:px-6">
             <button
               type="button"
               onClick={() => setMode('search')}
@@ -449,8 +528,9 @@ export function AddTitleModal({
           </div>
         )}
 
-        <div className="max-h-[75vh] overflow-y-auto p-5 sm:p-6">
-          {selectedDetail ? (
+        {selectedDetail || mode === 'manual' ? (
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6">
+            {selectedDetail ? (
             <form onSubmit={handleSubmitSelected} className="space-y-5">
               <div className="flex gap-4 border border-[#1A1A1A] bg-[#000000] p-3.5">
                 <CinemaImage
@@ -506,14 +586,16 @@ export function AddTitleModal({
                   <span>
                     {savingEntry
                       ? 'Fetching...'
-                      : existingIds.has(selectedDetail.id)
-                        ? 'Update'
-                        : 'Save to Archive'}
+                      : saveToBucket
+                        ? 'Add to Bucket List'
+                        : existingIds.has(selectedDetail.id)
+                          ? 'Update'
+                          : 'Save to Archive'}
                   </span>
                 </button>
               </div>
             </form>
-          ) : mode === 'manual' ? (
+          ) : (
             <form onSubmit={handleSubmitManual} className="space-y-4">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div className="sm:col-span-2">
@@ -526,7 +608,7 @@ export function AddTitleModal({
                     value={manualTitle}
                     onChange={(e) => setManualTitle(e.target.value)}
                     placeholder={isGames ? 'e.g. Elden Ring' : 'e.g. Heat'}
-                    className="w-full border border-[#2A2A2A] bg-[#000000] px-3 py-2 text-sm text-white focus:border-[#FF2A2A] focus:outline-none"
+                    className="w-full border border-[#2A2A2A] bg-[#000000] px-3 py-2 text-base text-white focus:border-[#FF2A2A] focus:outline-none sm:text-sm"
                   />
                 </div>
                 {!isGames && (
@@ -535,7 +617,7 @@ export function AddTitleModal({
                     <select
                       value={manualType}
                       onChange={(e) => setManualType(e.target.value)}
-                      className="w-full border border-[#2A2A2A] bg-[#000000] px-3 py-2 text-sm text-white focus:border-[#FF2A2A] focus:outline-none"
+                      className="w-full border border-[#2A2A2A] bg-[#000000] px-3 py-2 text-base text-white focus:border-[#FF2A2A] focus:outline-none sm:text-sm"
                     >
                       <option value="movie">Movie</option>
                       <option value="tv">TV Show</option>
@@ -683,14 +765,23 @@ export function AddTitleModal({
                   ) : (
                     <Check className="h-4 w-4" />
                   )}
-                  <span>{savingEntry ? 'Fetching Poster...' : 'Save'}</span>
+                  <span>
+                    {savingEntry
+                      ? 'Fetching Poster...'
+                      : saveToBucket
+                        ? 'Add to Bucket List'
+                        : 'Save'}
+                  </span>
                 </button>
               </div>
             </form>
-          ) : (
-            <div className="space-y-4">
+            )}
+          </div>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="shrink-0 space-y-3 border-b border-[#1A1A1A] bg-[#000000] px-4 py-3.5 sm:px-6 sm:py-4">
               {!isGames && (
-                <div className="flex items-center gap-4 border-b border-[#1A1A1A] pb-2 text-xs">
+                <div className="flex items-center gap-4 text-xs">
                   {[
                     { id: 'all', label: 'All Movies & TV' },
                     { id: 'anime', label: 'Anime (AniList)' },
@@ -726,12 +817,15 @@ export function AddTitleModal({
                         ? 'Search anime (e.g. Attack on Titan, Frieren, Your Name)...'
                         : 'Search movies, shows, or anime...'
                   }
-                  className="w-full border border-[#2A2A2A] bg-[#000000] py-3 pr-10 pl-10 text-base text-white placeholder-[#555555] focus:border-[#FF2A2A] focus:outline-none sm:text-sm"
+                  className="w-full border border-[#2A2A2A] bg-[#000000] py-2.5 pr-10 pl-10 text-base text-white placeholder-[#555555] focus:border-[#FF2A2A] focus:outline-none sm:py-3 sm:text-sm"
                 />
                 {(searching || loadingDetail) && (
                   <Loader2 className="absolute top-1/2 right-3.5 h-4 w-4 -translate-y-1/2 animate-spin text-[#FF2A2A]" />
                 )}
               </div>
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-4 sm:p-6">
 
               {errorMsg && (
                 <div className="flex items-center justify-between gap-3 border border-rose-500 bg-[#000000] px-4 py-3 text-xs text-rose-300">
@@ -780,7 +874,7 @@ export function AddTitleModal({
                       >
                         <CinemaImage
                           src={entry.posterUrl || entry.backdropCardUrl}
-                          fallbackSrc={entry.backdropCardUrl}
+                          fallbackSrc={[entry.backdropCardUrl, entry.thumbFallback]}
                           alt={entry.title}
                           className="h-24 w-16 shrink-0 border border-[#1A1A1A]"
                         />
@@ -833,8 +927,8 @@ export function AddTitleModal({
                 </div>
               )}
             </div>
-          )}
-        </div>
+          </div>
+        )}
       </motion.div>
     </motion.div>
   )

@@ -27,7 +27,7 @@ export function CategoriesView({
 
   if (items.length === 0) {
     return (
-      <section className="mx-auto max-w-[1680px] px-4 pt-28 text-center sm:px-8 lg:px-12">
+      <section className="mx-auto max-w-[1680px] px-4 pt-[calc(env(safe-area-inset-top)+6rem)] text-center sm:px-8 sm:pt-[calc(env(safe-area-inset-top)+7rem)] lg:px-12">
         <div className="mx-auto max-w-md border border-[#1A1A1A] bg-[#000000] p-8">
           <p className="font-display text-xl font-bold text-white">No categories yet</p>
           <p className="mt-2 text-xs text-[#888888]">
@@ -52,7 +52,7 @@ export function CategoriesView({
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.28, ease: EASE }}
-      className="pt-20 sm:pt-24"
+      className="pt-[calc(env(safe-area-inset-top)+4.75rem)] sm:pt-[calc(env(safe-area-inset-top)+6rem)]"
     >
       <div className="mx-auto max-w-[1680px] border-b border-[#1A1A1A] px-4 pb-6 sm:px-8 lg:px-12">
         <div className="flex flex-wrap items-baseline justify-between gap-2">

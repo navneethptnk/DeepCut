@@ -27,15 +27,16 @@ export function MobileBottomNav({
   return (
     <nav
       aria-label="Mobile Bottom Navigation"
-      className="fixed right-0 bottom-0 left-0 z-40 border-t border-[#1A1A1A] bg-[#000000] pb-[env(safe-area-inset-bottom)] md:hidden"
+      className="fixed right-0 bottom-0 left-0 z-40 border-t border-[#1A1A1A] bg-[#000000] pb-[env(safe-area-inset-bottom)] lg:hidden"
     >
-      <div className={`grid h-16 ${isGames ? 'grid-cols-4' : 'grid-cols-5'}`}>
+      <div className={`mx-auto grid h-16 max-w-xl ${isGames ? 'grid-cols-4' : 'grid-cols-5'}`}>
         {items.map(({ id, label, Icon }) => {
           const active = activeTab === id
           return (
             <button
               key={id}
               type="button"
+              data-tour={id === 'categories' ? 'mobile-categories' : undefined}
               disabled={archiveCount === 0 && id !== 'all'}
               onClick={() => {
                 onTabChange(id)
@@ -61,6 +62,7 @@ export function MobileBottomNav({
 
         <button
           type="button"
+          data-tour="add-trigger-mobile"
           onClick={onOpenAdd}
           className="relative flex flex-col items-center justify-center gap-1 text-[#FF2A2A] transition-colors duration-200 active:bg-[#111111]"
           aria-label={isGames ? 'Add Game' : 'Add Title'}

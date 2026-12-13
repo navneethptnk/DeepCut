@@ -1,6 +1,18 @@
 import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Bookmark, Check, ChevronDown, Heart, PenLine, Pin, Plus, Trash2, X } from 'lucide-react'
+import {
+  Bookmark,
+  Check,
+  ChevronDown,
+  Heart,
+  PenLine,
+  Pin,
+  PinOff,
+  Plus,
+  Share2,
+  Trash2,
+  X,
+} from 'lucide-react'
 import { deriveItemCategories } from '../utils/categorizer'
 import { CinemaImage } from './CinemaImage'
 import { VerdictSelector } from './VerdictSelector'
@@ -14,8 +26,10 @@ export function DetailModal({
   onUpdate,
   onRemove,
   onPinToHero,
+  onShare,
 }) {
   const [editing, setEditing] = useState(initialEditMode)
+  const [copiedShare, setCopiedShare] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [memoryNote, setMemoryNote] = useState(item.memoryNote || '')
@@ -105,7 +119,7 @@ export function DetailModal({
       exit={{ opacity: 0 }}
       transition={{ duration: 0.22, ease: EASE }}
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-[#000000]/85 px-3 py-6 sm:px-6 sm:py-10"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto overscroll-contain bg-[#000000]/85 px-2.5 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-4 sm:items-center sm:px-6 sm:py-10"
     >
       <motion.div
         initial={{ opacity: 0, y: 14 }}
@@ -116,7 +130,7 @@ export function DetailModal({
         role="dialog"
         aria-modal="true"
         aria-label={item.title}
-        className="relative my-auto w-full max-w-3xl border border-[#242424] bg-[#000000]"
+        className="relative w-full max-w-3xl border border-[#242424] bg-[#000000] sm:my-auto"
       >
         <div className="relative h-56 w-full border-b border-[#1A1A1A] sm:h-72">
           <CinemaImage
@@ -139,34 +153,57 @@ export function DetailModal({
             <X className="h-5 w-5" />
           </button>
 
-          <div className="absolute right-5 bottom-5 left-5 z-10 flex items-end justify-between gap-4 sm:right-7 sm:bottom-6 sm:left-7">
+          <div className="absolute right-4 bottom-4 left-4 z-10 flex items-end justify-between gap-3 sm:right-7 sm:bottom-6 sm:left-7 sm:gap-4">
             <div className="min-w-0">
               <p className="text-xs font-medium text-[#CCCCCC] sm:text-sm">{metaLine}</p>
-              <h2 className="mt-1 font-display text-2xl leading-tight font-extrabold text-white sm:text-4xl">
+              <h2 className="mt-1 font-display text-xl leading-tight font-extrabold text-white sm:text-3xl">
                 {item.title}
               </h2>
             </div>
 
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+              {onShare && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const result = await onShare(item)
+                    if (result?.method === 'copied' || result?.method === 'native') {
+                      setCopiedShare(true)
+                      window.setTimeout(() => setCopiedShare(false), 1800)
+                    }
+                  }}
+                  className={`flex h-8 w-8 items-center justify-center gap-1.5 border transition-colors duration-150 sm:h-9 sm:w-auto sm:px-3 ${
+                    copiedShare
+                      ? 'border-emerald-500 bg-[#000000] text-emerald-400'
+                      : 'border-[#2A2A2A] bg-[#000000] text-white hover:border-[#FF2A2A]'
+                  }`}
+                  title={copiedShare ? 'Shared!' : 'Share Suggestion'}
+                  aria-label="Share title"
+                >
+                  {copiedShare ? <Check className="h-4 w-4" /> : <Share2 className="h-4 w-4" />}
+                  <span className="hidden text-xs font-semibold sm:inline">Share</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => onPinToHero(item)}
-                className={`flex h-9 w-9 items-center justify-center border transition-colors duration-150 ${
+                className={`flex h-8 w-8 items-center justify-center border transition-colors duration-150 sm:h-9 sm:w-9 ${
                   item.isPinnedHero
                     ? 'border-[#FF2A2A] bg-[#FF2A2A] text-white'
                     : 'border-[#2A2A2A] bg-[#000000] text-white hover:border-[#FF2A2A]'
                 }`}
-                title={item.isPinnedHero ? 'Pinned to Hero' : 'Pin to Hero'}
-                aria-label="Pin to Hero"
+                title={item.isPinnedHero ? 'Unpin from Hero' : 'Pin to Hero'}
+                aria-label={item.isPinnedHero ? 'Unpin from Hero' : 'Pin to Hero'}
               >
-                <Pin className="h-4 w-4" />
+                {item.isPinnedHero ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
               </button>
 
               <button
                 type="button"
                 onClick={() => onUpdate(item.id, { isFavorite: !item.isFavorite })}
                 aria-label="Toggle suggestion favorite"
-                className={`flex h-9 w-9 items-center justify-center border transition-colors duration-150 ${
+                className={`flex h-8 w-8 items-center justify-center border transition-colors duration-150 sm:h-9 sm:w-9 ${
                   item.isFavorite
                     ? 'border-rose-500 bg-[#000000] text-rose-400'
                     : 'border-[#2A2A2A] bg-[#000000] text-[#888888] hover:border-[#FF2A2A] hover:text-white'
@@ -279,12 +316,30 @@ export function DetailModal({
                         <label className="mb-1.5 block text-xs font-medium text-[#B3B3B3]">
                           {isGame ? 'Date Played' : 'Date Watched'}
                         </label>
-                        <input
-                          type="date"
-                          value={dateWatched}
-                          onChange={(e) => setDateWatched(e.target.value)}
-                          className="w-full border border-[#2A2A2A] bg-[#000000] px-3 py-1.5 text-base text-white focus:border-[#FF2A2A] focus:outline-none sm:text-sm"
-                        />
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="date"
+                            value={dateWatched}
+                            onChange={(e) => setDateWatched(e.target.value)}
+                            className="min-w-0 flex-1 border border-[#2A2A2A] bg-[#000000] px-3 py-1.5 text-base text-white focus:border-[#FF2A2A] focus:outline-none sm:text-sm"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setDateWatched(new Date().toISOString().slice(0, 10))}
+                            className="shrink-0 border border-[#242424] bg-[#000000] px-2.5 py-1.5 text-xs font-medium text-[#CCCCCC] hover:border-[#FF2A2A] hover:text-white"
+                          >
+                            Today
+                          </button>
+                          {dateWatched && (
+                            <button
+                              type="button"
+                              onClick={() => setDateWatched('')}
+                              className="shrink-0 border border-[#1A1A1A] bg-[#000000] px-2 py-1.5 text-xs text-[#777777] hover:text-white"
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
 

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { SearchX } from 'lucide-react'
+import { Loader2, SearchX } from 'lucide-react'
 import { AddTitleModal } from './components/AddTitleModal'
 import { ArchiveCard } from './components/ArchiveCard'
+import { AuthScreen } from './components/AuthScreen'
+import { BucketListSection } from './components/BucketListSection'
 import { CarouselRow } from './components/CarouselRow'
 import { CategoriesView } from './components/CategoriesView'
 import { DetailModal } from './components/DetailModal'
@@ -10,52 +12,256 @@ import { EmptyState } from './components/EmptyState'
 import { HeroBillboard } from './components/HeroBillboard'
 import { MobileBottomNav } from './components/MobileBottomNav'
 import { Navbar } from './components/Navbar'
+import { OnboardingWalkthrough } from './components/OnboardingWalkthrough'
 import { SettingsModal } from './components/SettingsModal'
+import { ShareModal } from './components/ShareModal'
+import { SharedRecommendationModal } from './components/SharedRecommendationModal'
 import { TouchActionSheet } from './components/TouchActionSheet'
-import { createSampleArchive, createSampleGamesArchive } from './data/sampleArchive'
 import {
-  archiveRepository,
+  clearVault,
+  deleteVaultItem,
   exportFullBackupPayload,
-  gamesRepository,
-  importFullBackupPayload,
-  settingsRepository,
+  fetchAllUserVaults,
+  fetchUserSettings,
+  hasCompletedOnboarding,
+  normalizeItem,
+  parseBackupPayload,
+  pinVaultHero,
+  readLegacyLocalBackup,
+  saveUserSettings,
+  upsertVaultBatch,
+  upsertVaultItem,
 } from './services/archiveRepository'
 import { enrichGameMetadata } from './services/gameApi'
 import { enrichTitleMetadata } from './services/mediaApi'
+import { isSupabaseConfigured, supabase } from './services/supabaseClient'
 import { deriveItemCategories } from './utils/categorizer'
 import { getRatingTier } from './utils/ratings'
+import { decodeShareToken, readShareItemFromUrl, shareItemRecommendation } from './utils/shareLink'
 
 const EASE = [0.22, 1, 0.36, 1]
+const PENDING_SHARE_STORAGE_KEY = 'deepcut.pending_share'
+
+const EMPTY_SETTINGS = {
+  tmdbApiKey: '',
+  omdbApiKey: '',
+  rawgApiKey: '',
+  providerMode: 'auto',
+  bucketListHidden: false,
+}
 
 function getInitialSection() {
   if (typeof window === 'undefined') return 'cinema'
   return window.location.pathname.startsWith('/games') ? 'games' : 'cinema'
 }
 
+function stripAuthParamsFromUrl() {
+  if (typeof window === 'undefined') return
+  const search = new URLSearchParams(window.location.search)
+  const hashRaw = window.location.hash.startsWith('#')
+    ? window.location.hash.slice(1)
+    : window.location.hash
+  const hash = new URLSearchParams(hashRaw)
+
+  const hasAuthParam =
+    search.has('code') ||
+    hash.has('access_token') ||
+    hash.has('refresh_token') ||
+    hash.has('provider_token')
+
+  if (hasAuthParam) {
+    search.delete('code')
+    const nextSearch = search.toString()
+    window.history.replaceState(
+      {},
+      '',
+      `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}`
+    )
+  }
+}
+
+function readInitialSharedItem() {
+  const fromUrl = readShareItemFromUrl()
+  if (fromUrl) return fromUrl
+  if (typeof window === 'undefined') return null
+  try {
+    const pendingToken = window.sessionStorage.getItem(PENDING_SHARE_STORAGE_KEY)
+    return pendingToken ? decodeShareToken(pendingToken) : null
+  } catch {
+    return null
+  }
+}
+
+function applyUpsertToList(current, item, defaultMediaType, enforceSingleHero = true) {
+  const normalized = normalizeItem(item, defaultMediaType)
+  const idx = current.findIndex((entry) => entry.id === normalized.id)
+  let next =
+    idx >= 0
+      ? current.map((entry, i) => (i === idx ? normalized : entry))
+      : [normalized, ...current]
+
+  if (enforceSingleHero && normalized.isPinnedHero) {
+    next = next.map((entry) => ({
+      ...entry,
+      isPinnedHero: entry.id === normalized.id,
+    }))
+  }
+  return next
+}
+
+function applyBatchToList(current, incoming, defaultMediaType, enforceSingleHero = true) {
+  let next = [...current]
+  for (const item of incoming) {
+    next = applyUpsertToList(next, item, defaultMediaType, enforceSingleHero)
+  }
+  return next
+}
+
 export function App() {
+  const [authSession, setAuthSession] = useState(() => (isSupabaseConfigured ? undefined : null))
+  const [hydratedUserId, setHydratedUserId] = useState(null)
+
   const [section, setSection] = useState(getInitialSection)
-  const [archive, setArchive] = useState(() => archiveRepository.getAll())
-  const [gamesArchive, setGamesArchive] = useState(() => gamesRepository.getAll())
-  const [settings, setSettings] = useState(() => settingsRepository.get())
+  const [archive, setArchive] = useState([])
+  const [gamesArchive, setGamesArchive] = useState([])
+  const [bucketList, setBucketList] = useState([])
+  const [gamesBucketList, setGamesBucketList] = useState([])
+  const [settings, setSettings] = useState(EMPTY_SETTINGS)
+
   const [activeTab, setActiveTab] = useState('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [heroOverrideId, setHeroOverrideId] = useState(null)
 
   const [detailState, setDetailState] = useState(null)
   const [touchSheetItemId, setTouchSheetItemId] = useState(null)
-  const [addOpen, setAddOpen] = useState(false)
+  const [addState, setAddState] = useState(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [onboardingOpen, setOnboardingOpen] = useState(false)
+  const [sharedItem, setSharedItem] = useState(() => readInitialSharedItem())
+  const [sharedSaved, setSharedSaved] = useState(false)
+  const [hideSharedForAuth, setHideSharedForAuth] = useState(false)
+  const [shareSheetItem, setShareSheetItem] = useState(null)
   const [toast, setToast] = useState(null)
+
   const attemptedEnrichRef = useRef(new Set())
 
+  const user = authSession?.user || null
+  const userId = user?.id || null
   const isGames = section === 'games'
   const activeItems = isGames ? gamesArchive : archive
   const setActiveItems = isGames ? setGamesArchive : setArchive
-  const activeRepo = isGames ? gamesRepository : archiveRepository
+  const activeBucketItems = isGames ? gamesBucketList : bucketList
+  const setActiveBucketItems = isGames ? setGamesBucketList : setBucketList
+
+  const showToast = useCallback((message) => {
+    setToast(message)
+    setTimeout(() => {
+      setToast((current) => (current === message ? null : current))
+    }, 2600)
+  }, [])
+
+  const resetAllInMemoryState = useCallback(() => {
+    setArchive([])
+    setGamesArchive([])
+    setBucketList([])
+    setGamesBucketList([])
+    setSettings(EMPTY_SETTINGS)
+    setActiveTab('all')
+    setSearchQuery('')
+    setHeroOverrideId(null)
+    setDetailState(null)
+    setTouchSheetItemId(null)
+    setAddState(null)
+    setSettingsOpen(false)
+    setOnboardingOpen(false)
+    setShareSheetItem(null)
+    setSharedSaved(false)
+    attemptedEnrichRef.current.clear()
+    setHydratedUserId(null)
+  }, [])
+
+  useEffect(() => {
+    if (!supabase) return undefined
+
+    let active = true
+
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!active) return
+        const session = data?.session ?? null
+        setAuthSession(session)
+        if (session?.user) {
+          stripAuthParamsFromUrl()
+          setHideSharedForAuth(false)
+          setSharedItem((prev) => prev || readInitialSharedItem())
+        }
+      })
+      .catch(() => {
+        if (active) setAuthSession(null)
+      })
+
+    const { data: subscriptionData } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (!active) return
+      setAuthSession(nextSession ?? null)
+      if (nextSession?.user) {
+        stripAuthParamsFromUrl()
+        setHideSharedForAuth(false)
+        setSharedItem((prev) => prev || readInitialSharedItem())
+      } else {
+        resetAllInMemoryState()
+      }
+    })
+
+    return () => {
+      active = false
+      subscriptionData?.subscription?.unsubscribe()
+    }
+  }, [resetAllInMemoryState])
+
+  useEffect(() => {
+    if (!userId || hydratedUserId === userId) return undefined
+
+    let cancelled = false
+
+    Promise.all([fetchAllUserVaults(userId), fetchUserSettings(userId)])
+      .then(([vaults, remoteSettings]) => {
+        if (cancelled) return
+        attemptedEnrichRef.current.clear()
+        setArchive(vaults.archive)
+        setGamesArchive(vaults.gamesArchive)
+        setBucketList(vaults.bucketList)
+        setGamesBucketList(vaults.gamesBucketList)
+        setSettings(remoteSettings)
+        setHydratedUserId(userId)
+        if (!hasCompletedOnboarding()) {
+          setOnboardingOpen(true)
+        }
+        try {
+          localStorage.setItem(
+            'deepcut.bucketlist.hidden.v1',
+            String(Boolean(remoteSettings.bucketListHidden))
+          )
+        } catch {
+          // Ignore storage errors
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setHydratedUserId(userId)
+          showToast('Could not sync cloud vault. Please try reloading.')
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [userId, hydratedUserId, showToast])
 
   useEffect(() => {
     const onPopState = () => {
       setSection(getInitialSection())
+      setSharedItem(readShareItemFromUrl())
       setActiveTab('all')
       setSearchQuery('')
       setHeroOverrideId(null)
@@ -67,10 +273,11 @@ export function App() {
   }, [])
 
   useEffect(() => {
+    if (!userId) return
     document.title = isGames
       ? 'DeepCut Games — Personal Game Archive'
       : 'DeepCut — Personal Cinema & TV Archive'
-  }, [isGames])
+  }, [isGames, userId])
 
   const handleSectionChange = useCallback(
     (nextSection) => {
@@ -89,6 +296,8 @@ export function App() {
   )
 
   useEffect(() => {
+    if (!userId || hydratedUserId !== userId) return
+
     const missingMedia = activeItems.filter(
       (item) =>
         (!item.posterUrl || !item.certification || (!isGames && !item.runtimeDisplay)) &&
@@ -98,7 +307,7 @@ export function App() {
 
     let cancelled = false
     const enricher = isGames ? enrichGameMetadata : enrichTitleMetadata
-    const repo = isGames ? gamesRepository : archiveRepository
+    const targetSection = section
     const setter = isGames ? setGamesArchive : setArchive
 
     ;(async () => {
@@ -110,39 +319,40 @@ export function App() {
       )
       if (cancelled) return
       missingMedia.forEach((item) => attemptedEnrichRef.current.add(item.id))
-      let changed = false
-      const next = repo.getAll().map((entry) => {
-        const match = updates.find((u) => u.id === entry.id)?.enriched
-        if (
-          match &&
-          (match.posterUrl !== entry.posterUrl ||
-            match.backdropCardUrl !== entry.backdropCardUrl ||
-            match.backdropHeroUrl !== entry.backdropHeroUrl ||
-            match.certification !== entry.certification ||
-            match.runtimeDisplay !== entry.runtimeDisplay ||
-            (entry.genres?.length === 0 && match.genres?.length > 0))
-        ) {
-          changed = true
-          return { ...entry, ...match }
-        }
-        return entry
-      })
-      if (changed) {
-        setter(repo.saveAll(next))
+
+      const changedEntries = []
+      setter((current) =>
+        current.map((entry) => {
+          const match = updates.find((u) => u.id === entry.id)?.enriched
+          if (
+            match &&
+            (match.posterUrl !== entry.posterUrl ||
+              match.backdropCardUrl !== entry.backdropCardUrl ||
+              match.backdropHeroUrl !== entry.backdropHeroUrl ||
+              match.certification !== entry.certification ||
+              match.runtimeDisplay !== entry.runtimeDisplay ||
+              (entry.genres?.length === 0 && match.genres?.length > 0))
+          ) {
+            const nextEntry = normalizeItem(
+              { ...entry, ...match },
+              targetSection === 'games' ? 'game' : 'movie'
+            )
+            changedEntries.push(nextEntry)
+            return nextEntry
+          }
+          return entry
+        })
+      )
+
+      if (changedEntries.length > 0) {
+        upsertVaultBatch(targetSection, 'archive', userId, changedEntries).catch(() => {})
       }
     })()
 
     return () => {
       cancelled = true
     }
-  }, [activeItems, isGames, settings])
-
-  const showToast = useCallback((message) => {
-    setToast(message)
-    setTimeout(() => {
-      setToast((current) => (current === message ? null : current))
-    }, 2600)
-  }, [])
+  }, [activeItems, isGames, section, settings, userId, hydratedUserId])
 
   const existingIds = useMemo(() => new Set(activeItems.map((item) => item.id)), [activeItems])
 
@@ -244,39 +454,131 @@ export function App() {
   }, [activeItems, touchSheetItemId])
 
   const handleSaveTitle = (newItem) => {
-    const next = activeRepo.upsert(newItem)
-    setActiveItems(next)
-    if (newItem.isPinnedHero) setHeroOverrideId(newItem.id)
-    showToast(`Saved "${newItem.title}" to your ${isGames ? 'games archive' : 'archive'}.`)
+    if (!userId) return
+    const defaultMediaType = isGames ? 'game' : 'movie'
+    const normalized = normalizeItem(newItem, defaultMediaType)
+    setActiveItems((prev) => applyUpsertToList(prev, normalized, defaultMediaType, true))
+    if (normalized.isPinnedHero) setHeroOverrideId(normalized.id)
+    showToast(`Saved "${normalized.title}" to your ${isGames ? 'games archive' : 'archive'}.`)
+
+    upsertVaultItem(section, 'archive', userId, normalized).catch(() => {
+      showToast('Cloud sync failed for that entry.')
+    })
   }
 
   const handleUpdateTitle = (id, patch) => {
-    const next = activeRepo.update(id, patch)
-    setActiveItems(next)
+    if (!userId) return
+    const defaultMediaType = isGames ? 'game' : 'movie'
+    const target = activeItems.find((entry) => entry.id === id)
+    if (!target) return
+    const updated = normalizeItem({ ...target, ...patch }, defaultMediaType)
+    setActiveItems((prev) => applyUpsertToList(prev, updated, defaultMediaType, true))
     showToast('Entry updated.')
+
+    upsertVaultItem(section, 'archive', userId, updated).catch(() => {
+      showToast('Could not sync entry update.')
+    })
   }
 
   const handleRemoveTitle = (id) => {
+    if (!userId) return
     const target = activeItems.find((item) => item.id === id)
-    const next = activeRepo.remove(id)
-    setActiveItems(next)
+    setActiveItems((prev) => prev.filter((entry) => entry.id !== id))
     setDetailState(null)
     if (heroOverrideId === id) setHeroOverrideId(null)
     if (target) showToast(`Removed "${target.title}".`)
+
+    deleteVaultItem(section, 'archive', userId, id).catch(() => {
+      showToast('Could not delete entry from cloud.')
+    })
   }
 
   const handlePinToHero = (item) => {
-    const next = activeRepo.pinToHero(item.id)
-    setActiveItems(next)
-    setHeroOverrideId(item.id)
-    showToast(`Pinned "${item.title}" to Hero.`)
+    if (!userId) return
+    const nextPinned = !item.isPinnedHero
+    const defaultMediaType = isGames ? 'game' : 'movie'
+
+    setActiveItems((prev) =>
+      prev.map((entry) => ({
+        ...entry,
+        isPinnedHero: nextPinned ? entry.id === item.id : false,
+      }))
+    )
+
+    if (nextPinned) {
+      setHeroOverrideId(item.id)
+      showToast(`Pinned "${item.title}" to Hero.`)
+      pinVaultHero(section, item.id).catch(() => {
+        showToast('Could not sync pinned hero.')
+      })
+    } else {
+      if (heroOverrideId === item.id) setHeroOverrideId(null)
+      showToast(`Unpinned "${item.title}" from Hero.`)
+      const updated = normalizeItem({ ...item, isPinnedHero: false }, defaultMediaType)
+      upsertVaultItem(section, 'archive', userId, updated).catch(() => {
+        showToast('Could not unpin hero.')
+      })
+    }
   }
 
   const handleToggleFavorite = (item) => {
+    if (!userId) return
     const nextValue = !item.isFavorite
-    const next = activeRepo.update(item.id, { isFavorite: nextValue })
-    setActiveItems(next)
+    const defaultMediaType = isGames ? 'game' : 'movie'
+    const updated = normalizeItem({ ...item, isFavorite: nextValue }, defaultMediaType)
+    setActiveItems((prev) => applyUpsertToList(prev, updated, defaultMediaType, false))
     showToast(nextValue ? `Added "${item.title}" to Picks.` : `Removed from Picks.`)
+
+    upsertVaultItem(section, 'archive', userId, updated).catch(() => {
+      showToast('Could not sync favorite toggle.')
+    })
+  }
+
+  const handleSaveBucketList = (newItem) => {
+    if (!userId) return
+    const defaultMediaType = isGames ? 'game' : 'movie'
+    const normalized = normalizeItem({ ...newItem, isPinnedHero: false }, defaultMediaType)
+    setActiveBucketItems((prev) => applyUpsertToList(prev, normalized, defaultMediaType, false))
+    showToast(`Added "${normalized.title}" to Bucket List.`)
+
+    upsertVaultItem(section, 'bucket_list', userId, normalized).catch(() => {
+      showToast('Could not sync Bucket List item.')
+    })
+  }
+
+  const handlePromoteBucketItem = (item) => {
+    if (!userId) return
+    const defaultMediaType = isGames ? 'game' : 'movie'
+    const promoted = normalizeItem(
+      {
+        ...item,
+        addedAt: Date.now(),
+      },
+      defaultMediaType
+    )
+
+    setActiveBucketItems((prev) => prev.filter((entry) => entry.id !== item.id))
+    setActiveItems((prev) => applyUpsertToList(prev, promoted, defaultMediaType, true))
+    setDetailState({ id: promoted.id, editMode: false })
+    showToast(`Moved "${item.title}" to your archive.`)
+
+    Promise.all([
+      deleteVaultItem(section, 'bucket_list', userId, item.id),
+      upsertVaultItem(section, 'archive', userId, promoted),
+    ]).catch(() => {
+      showToast('Could not sync promotion to cloud.')
+    })
+  }
+
+  const handleRemoveBucketItem = (id) => {
+    if (!userId) return
+    const target = activeBucketItems.find((item) => item.id === id)
+    setActiveBucketItems((prev) => prev.filter((entry) => entry.id !== id))
+    if (target) showToast(`Removed "${target.title}" from Bucket List.`)
+
+    deleteVaultItem(section, 'bucket_list', userId, id).catch(() => {
+      showToast('Could not remove item from cloud.')
+    })
   }
 
   const handleCycleHero = (direction) => {
@@ -293,16 +595,36 @@ export function App() {
     if (randomPick) setHeroOverrideId(randomPick.id)
   }
 
-  const handleLoadSample = () => {
-    const samples = isGames ? createSampleGamesArchive() : createSampleArchive()
-    const next = activeRepo.saveAll(samples)
-    setActiveItems(next)
+  const handleClearArchive = async () => {
+    if (!userId) return
+    await clearVault(section, 'archive', userId)
+    setActiveItems([])
     setHeroOverrideId(null)
-    showToast(isGames ? 'Loaded sample games.' : 'Loaded sample suggestions.')
+    showToast(isGames ? 'Games archive cleared.' : 'Cinema archive cleared.')
+  }
+
+  const handleSaveSettings = async (nextSettings) => {
+    if (!userId) return
+    const saved = await saveUserSettings(userId, nextSettings)
+    setSettings(saved)
+  }
+
+  const handleToggleBucketHidden = (nextHidden) => {
+    if (!userId) return
+    const nextSettings = { ...settings, bucketListHidden: nextHidden }
+    setSettings(nextSettings)
+    saveUserSettings(userId, nextSettings).catch(() => {
+      showToast('Could not sync Bucket List preference.')
+    })
   }
 
   const handleExportBackup = () => {
-    const payload = exportFullBackupPayload()
+    const payload = exportFullBackupPayload({
+      items: archive,
+      games: gamesArchive,
+      bucketList,
+      gamesBucketList,
+    })
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
@@ -312,18 +634,243 @@ export function App() {
     URL.revokeObjectURL(url)
   }
 
-  const handleImportBackup = (rawJson) => {
-    const restored = importFullBackupPayload(rawJson)
-    setArchive(restored.cinema)
-    setGamesArchive(restored.games)
+  const handleImportBackup = async (rawJson) => {
+    if (!userId) throw new Error('You must be signed in to import to cloud.')
+    const parsed = parseBackupPayload(rawJson)
+
+    const [savedCinema, savedGames, savedBucket, savedGamesBucket] = await Promise.all([
+      parsed.cinema
+        ? upsertVaultBatch('cinema', 'archive', userId, parsed.cinema)
+        : Promise.resolve([]),
+      parsed.games
+        ? upsertVaultBatch('games', 'archive', userId, parsed.games)
+        : Promise.resolve([]),
+      parsed.bucketList
+        ? upsertVaultBatch('cinema', 'bucket_list', userId, parsed.bucketList)
+        : Promise.resolve([]),
+      parsed.gamesBucketList
+        ? upsertVaultBatch('games', 'bucket_list', userId, parsed.gamesBucketList)
+        : Promise.resolve([]),
+    ])
+
+    if (savedCinema.length) setArchive((prev) => applyBatchToList(prev, savedCinema, 'movie', true))
+    if (savedGames.length)
+      setGamesArchive((prev) => applyBatchToList(prev, savedGames, 'game', true))
+    if (savedBucket.length)
+      setBucketList((prev) => applyBatchToList(prev, savedBucket, 'movie', false))
+    if (savedGamesBucket.length)
+      setGamesBucketList((prev) => applyBatchToList(prev, savedGamesBucket, 'game', false))
+
     setHeroOverrideId(null)
-    return { cinema: restored.cinema.length, games: restored.games.length }
+    return {
+      cinema: savedCinema.length,
+      games: savedGames.length,
+      bucketList: savedBucket.length + savedGamesBucket.length,
+    }
+  }
+
+  const handleMigrateLegacyBackup = async () => {
+    if (!userId) throw new Error('You must be signed in to migrate data.')
+    const legacy = readLegacyLocalBackup()
+    if (!legacy.hasData) {
+      return { cinema: 0, games: 0, bucketList: 0 }
+    }
+
+    const [savedCinema, savedGames, savedBucket, savedGamesBucket] = await Promise.all([
+      legacy.archive.length
+        ? upsertVaultBatch('cinema', 'archive', userId, legacy.archive)
+        : Promise.resolve([]),
+      legacy.gamesArchive.length
+        ? upsertVaultBatch('games', 'archive', userId, legacy.gamesArchive)
+        : Promise.resolve([]),
+      legacy.bucketList.length
+        ? upsertVaultBatch('cinema', 'bucket_list', userId, legacy.bucketList)
+        : Promise.resolve([]),
+      legacy.gamesBucketList.length
+        ? upsertVaultBatch('games', 'bucket_list', userId, legacy.gamesBucketList)
+        : Promise.resolve([]),
+    ])
+
+    if (savedCinema.length) setArchive((prev) => applyBatchToList(prev, savedCinema, 'movie', true))
+    if (savedGames.length)
+      setGamesArchive((prev) => applyBatchToList(prev, savedGames, 'game', true))
+    if (savedBucket.length)
+      setBucketList((prev) => applyBatchToList(prev, savedBucket, 'movie', false))
+    if (savedGamesBucket.length)
+      setGamesBucketList((prev) => applyBatchToList(prev, savedGamesBucket, 'game', false))
+
+    if (legacy.settings) {
+      const mergedSettings = {
+        tmdbApiKey: settings.tmdbApiKey || legacy.settings.tmdbApiKey || '',
+        omdbApiKey: settings.omdbApiKey || legacy.settings.omdbApiKey || '',
+        rawgApiKey: settings.rawgApiKey || legacy.settings.rawgApiKey || '',
+        providerMode:
+          settings.providerMode !== 'auto'
+            ? settings.providerMode
+            : legacy.settings.providerMode || 'auto',
+        bucketListHidden: settings.bucketListHidden || Boolean(legacy.settings.bucketListHidden),
+      }
+      const savedSettings = await saveUserSettings(userId, mergedSettings)
+      setSettings(savedSettings)
+    }
+
+    return {
+      cinema: savedCinema.length,
+      games: savedGames.length,
+      bucketList: savedBucket.length + savedGamesBucket.length,
+    }
+  }
+
+  const handleSignOut = async () => {
+    if (!supabase) return
+    const { error } = await supabase.auth.signOut()
+    if (error) throw error
+  }
+
+  const handleShareItem = async (item) => {
+    try {
+      const result = await shareItemRecommendation(item)
+      if (result.method === 'native') {
+        showToast(`Shared "${item.title}".`)
+      } else if (result.method === 'fallback') {
+        setShareSheetItem(item)
+      }
+      return result
+    } catch {
+      setShareSheetItem(item)
+      return { method: 'fallback' }
+    }
+  }
+
+  const handleDismissShared = useCallback(() => {
+    setSharedItem(null)
+    setSharedSaved(false)
+    setHideSharedForAuth(false)
+    if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.removeItem(PENDING_SHARE_STORAGE_KEY)
+      } catch {}
+      const params = new URLSearchParams(window.location.search)
+      if (params.has('share')) {
+        params.delete('share')
+        const nextSearch = params.toString()
+        window.history.replaceState(
+          {},
+          '',
+          `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}`
+        )
+      }
+    }
+  }, [])
+
+  const handleSignInToSave = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      const token = new URLSearchParams(window.location.search).get('share')
+      if (token) {
+        try {
+          window.sessionStorage.setItem(PENDING_SHARE_STORAGE_KEY, token)
+        } catch {}
+      }
+    }
+    setHideSharedForAuth(true)
+  }, [])
+
+  const isSharedAlreadyInBucket = useMemo(() => {
+    if (!sharedItem) return false
+    if (sharedSaved) return true
+    const targetBucket = sharedItem.mediaType === 'game' ? gamesBucketList : bucketList
+    const normTitle = sharedItem.title.trim().toLowerCase()
+    const normYear = String(sharedItem.releaseYear || '').trim()
+    return targetBucket.some(
+      (entry) =>
+        entry.title.trim().toLowerCase() === normTitle &&
+        entry.mediaType === sharedItem.mediaType &&
+        (!normYear || !entry.releaseYear || entry.releaseYear === normYear)
+    )
+  }, [sharedItem, sharedSaved, bucketList, gamesBucketList])
+
+  const handleSaveSharedToBucket = (item) => {
+    if (!userId || isSharedAlreadyInBucket) return
+    const targetSection = item.mediaType === 'game' ? 'games' : 'cinema'
+    const defaultMediaType = targetSection === 'games' ? 'game' : 'movie'
+    const setter = targetSection === 'games' ? setGamesBucketList : setBucketList
+    const entry = normalizeItem(
+      {
+        ...item,
+        id: `shared-${defaultMediaType}-${Date.now()}`,
+        isPinnedHero: false,
+        dateWatched: '',
+        addedAt: Date.now(),
+      },
+      defaultMediaType
+    )
+
+    setter((prev) => applyUpsertToList(prev, entry, defaultMediaType, false))
+    setSharedSaved(true)
+    showToast(`Added "${entry.title}" to your Bucket List.`)
+
+    upsertVaultItem(targetSection, 'bucket_list', userId, entry).catch(() => {
+      showToast('Could not sync Bucket List item.')
+    })
+
+    window.setTimeout(() => {
+      handleDismissShared()
+    }, 650)
+  }
+
+  if (authSession === undefined) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-[#000000] text-white">
+        <div className="flex flex-col items-center gap-3">
+          <img
+            src="/deepcut-logo.png"
+            alt="DeepCut"
+            className="h-7 w-auto object-contain opacity-90"
+          />
+          <Loader2 className="h-5 w-5 animate-spin text-[#FF2A2A]" />
+        </div>
+      </div>
+    )
+  }
+
+  if (!authSession) {
+    return (
+      <>
+        <AuthScreen />
+        <AnimatePresence>
+          {sharedItem && !hideSharedForAuth && (
+            <SharedRecommendationModal
+              item={sharedItem}
+              isAuthenticated={false}
+              onSaveToBucket={() => {}}
+              onSignInToSave={handleSignInToSave}
+              onDismiss={handleDismissShared}
+            />
+          )}
+        </AnimatePresence>
+      </>
+    )
+  }
+
+  if (hydratedUserId !== userId) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-[#000000] text-white">
+        <div className="flex flex-col items-center gap-3">
+          <img
+            src="/deepcut-logo.png"
+            alt="DeepCut"
+            className="h-7 w-auto object-contain opacity-90"
+          />
+          <Loader2 className="h-5 w-5 animate-spin text-[#FF2A2A]" />
+        </div>
+      </div>
+    )
   }
 
   const isFiltering = searchQuery.trim().length > 0
 
   return (
-    <div className="min-h-screen bg-[#000000] text-white">
+    <div className="min-h-dvh bg-[#000000] text-white">
       <Navbar
         section={section}
         onSectionChange={handleSectionChange}
@@ -334,19 +881,29 @@ export function App() {
         }}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
-        onOpenAdd={() => setAddOpen(true)}
+        onOpenAdd={() => setAddState({ bucket: false })}
         onOpenSettings={() => setSettingsOpen(true)}
         archiveCount={activeItems.length}
       />
 
       {activeItems.length === 0 ? (
-        <EmptyState
-          section={section}
-          onAddFirst={() => setAddOpen(true)}
-          onLoadSample={handleLoadSample}
-        />
+        <div className="pb-28 lg:pb-20">
+          <EmptyState
+            section={section}
+            onAddFirst={() => setAddState({ bucket: false })}
+          />
+          <BucketListSection
+            items={activeBucketItems}
+            section={section}
+            isHidden={settings.bucketListHidden}
+            onToggleHidden={handleToggleBucketHidden}
+            onAddBucket={() => setAddState({ bucket: true })}
+            onPromoteItem={handlePromoteBucketItem}
+            onRemoveItem={handleRemoveBucketItem}
+          />
+        </div>
       ) : (
-        <main className="pb-28 md:pb-24">
+        <main className="pb-28 lg:pb-24">
           {!isFiltering && activeTab !== 'categories' && featuredHero && (
             <HeroBillboard
               item={featuredHero}
@@ -359,7 +916,7 @@ export function App() {
           )}
 
           {isFiltering ? (
-            <section className="mx-auto max-w-[1680px] px-4 pt-24 sm:px-8 sm:pt-28 lg:px-12">
+            <section className="mx-auto max-w-[1680px] px-4 pt-[calc(env(safe-area-inset-top)+5rem)] sm:px-8 sm:pt-[calc(env(safe-area-inset-top)+6.5rem)] lg:px-12">
               <div className="mb-6 flex flex-wrap items-baseline justify-between gap-3">
                 <h2 className="font-display text-xl font-bold text-white sm:text-2xl">
                   Matches for “{searchQuery}”
@@ -410,10 +967,10 @@ export function App() {
               onPinToHero={handlePinToHero}
               onToggleFavorite={handleToggleFavorite}
               onLongPress={(item) => setTouchSheetItemId(item.id)}
-              onOpenAdd={() => setAddOpen(true)}
+              onOpenAdd={() => setAddState({ bucket: false })}
             />
           ) : tabFiltered.length === 0 ? (
-            <section className="mx-auto max-w-[1680px] px-4 pt-28 text-center sm:px-8 lg:px-12">
+            <section className="mx-auto max-w-[1680px] px-4 pt-[calc(env(safe-area-inset-top)+6rem)] text-center sm:px-8 sm:pt-[calc(env(safe-area-inset-top)+7rem)] lg:px-12">
               <div className="mx-auto max-w-md border border-[#1A1A1A] bg-[#000000] p-8">
                 <p className="font-display text-lg font-bold text-white">
                   No entries in this view yet
@@ -450,6 +1007,18 @@ export function App() {
                   onLongPress={(item) => setTouchSheetItemId(item.id)}
                 />
               ))}
+
+              {activeTab === 'all' && (
+                <BucketListSection
+                  items={activeBucketItems}
+                  section={section}
+                  isHidden={settings.bucketListHidden}
+                  onToggleHidden={handleToggleBucketHidden}
+                  onAddBucket={() => setAddState({ bucket: true })}
+                  onPromoteItem={handlePromoteBucketItem}
+                  onRemoveItem={handleRemoveBucketItem}
+                />
+              )}
             </motion.div>
           )}
         </main>
@@ -462,7 +1031,7 @@ export function App() {
           setActiveTab(tab)
           setHeroOverrideId(null)
         }}
-        onOpenAdd={() => setAddOpen(true)}
+        onOpenAdd={() => setAddState({ bucket: false })}
         archiveCount={activeItems.length}
       />
 
@@ -475,6 +1044,7 @@ export function App() {
             onEditNote={(item) => handleOpenDetails(item, true)}
             onPinToHero={handlePinToHero}
             onToggleFavorite={handleToggleFavorite}
+            onShare={handleShareItem}
             onChangeVerdict={(item, nextTier) =>
               handleUpdateTitle(item.id, { ratingTier: nextTier })
             }
@@ -492,20 +1062,33 @@ export function App() {
             onUpdate={handleUpdateTitle}
             onRemove={handleRemoveTitle}
             onPinToHero={handlePinToHero}
+            onShare={handleShareItem}
           />
         )}
       </AnimatePresence>
 
       <AnimatePresence>
-        {addOpen && (
+        {shareSheetItem && (
+          <ShareModal
+            item={shareSheetItem}
+            onClose={() => setShareSheetItem(null)}
+            onToast={showToast}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {addState && (
           <AddTitleModal
             section={section}
+            initialBucketMode={addState.bucket}
             settings={settings}
             existingIds={existingIds}
-            onClose={() => setAddOpen(false)}
+            onClose={() => setAddState(null)}
             onSaveTitle={handleSaveTitle}
+            onSaveBucketList={handleSaveBucketList}
             onOpenSettings={() => {
-              setAddOpen(false)
+              setAddState(null)
               setSettingsOpen(true)
             }}
           />
@@ -516,18 +1099,40 @@ export function App() {
         {settingsOpen && (
           <SettingsModal
             section={section}
+            user={user}
             settings={settings}
             archiveCount={archive.length}
             gamesCount={gamesArchive.length}
-            onSaveSettings={(next) => setSettings(settingsRepository.save(next))}
+            bucketCount={bucketList.length + gamesBucketList.length}
+            onSaveSettings={handleSaveSettings}
             onExportBackup={handleExportBackup}
             onImportBackup={handleImportBackup}
-            onLoadSamples={handleLoadSample}
-            onClearArchive={() => {
-              setActiveItems(activeRepo.clearAll())
-              setHeroOverrideId(null)
+            onMigrateLegacyBackup={handleMigrateLegacyBackup}
+            onClearArchive={handleClearArchive}
+            onRestartOnboarding={() => {
+              setActiveTab('all')
+              setSearchQuery('')
+              setOnboardingOpen(true)
             }}
+            onSignOut={handleSignOut}
             onClose={() => setSettingsOpen(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      <OnboardingWalkthrough
+        open={onboardingOpen}
+        onClose={() => setOnboardingOpen(false)}
+      />
+
+      <AnimatePresence>
+        {sharedItem && (
+          <SharedRecommendationModal
+            item={sharedItem}
+            isAuthenticated
+            alreadySaved={isSharedAlreadyInBucket}
+            onSaveToBucket={handleSaveSharedToBucket}
+            onDismiss={handleDismissShared}
           />
         )}
       </AnimatePresence>
@@ -539,7 +1144,7 @@ export function App() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 10 }}
             transition={{ duration: 0.22, ease: EASE }}
-            className="fixed right-4 bottom-20 z-50 border border-[#FF2A2A] bg-[#000000] px-4 py-2.5 text-xs font-medium text-white md:right-5 md:bottom-5 md:text-sm"
+            className="fixed right-4 bottom-20 z-50 border border-[#FF2A2A] bg-[#000000] px-4 py-2.5 text-xs font-medium text-white lg:right-5 lg:bottom-5 lg:text-sm"
           >
             {toast}
           </motion.div>

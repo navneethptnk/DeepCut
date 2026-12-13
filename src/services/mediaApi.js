@@ -36,7 +36,7 @@ const WIKIDATA_GENRE_QIDS = {
   Q18450913: 'Comedy',
 }
 
-export function resolveApiKeys(settings) {
+function resolveApiKeys(settings) {
   const envTmdb = import.meta.env.VITE_TMDB_API_KEY || ''
   const envOmdb = import.meta.env.VITE_OMDB_API_KEY || ''
   return {
@@ -82,7 +82,7 @@ async function fetchJsonWithTimeout(url, timeoutMs = 9000) {
   }
 }
 
-export async function searchTmdbMulti(query, apiKey) {
+async function searchTmdbMulti(query, apiKey) {
   if (!apiKey) throw new Error('TMDB API key is required for TMDB search.')
   const url = `${TMDB_BASE_URL}/search/multi?api_key=${encodeURIComponent(
     apiKey
@@ -204,7 +204,7 @@ async function fetchWikidataEntityMetadata(wikidataId, imdbId) {
   }
 }
 
-export async function fetchTmdbDetails(mediaType, id, apiKey) {
+async function fetchTmdbDetails(mediaType, id, apiKey) {
   const endpoint = mediaType === 'tv' ? 'tv' : 'movie'
   const extraAppend = endpoint === 'movie' ? 'release_dates' : 'content_ratings'
   const url = `${TMDB_BASE_URL}/${endpoint}/${encodeURIComponent(
@@ -250,7 +250,7 @@ export async function fetchTmdbDetails(mediaType, id, apiKey) {
   }
 }
 
-export async function searchOmdb(query, apiKey) {
+async function searchOmdb(query, apiKey) {
   if (!apiKey) throw new Error('OMDb API key is required for OMDb search.')
   const url = `${OMDB_BASE_URL}?apikey=${encodeURIComponent(apiKey)}&s=${encodeURIComponent(
     query
@@ -278,7 +278,7 @@ export async function searchOmdb(query, apiKey) {
     }))
 }
 
-export async function fetchOmdbDetails(imdbId, apiKey) {
+async function fetchOmdbDetails(imdbId, apiKey) {
   const url = `${OMDB_BASE_URL}?apikey=${encodeURIComponent(apiKey)}&i=${encodeURIComponent(
     imdbId
   )}&plot=full`

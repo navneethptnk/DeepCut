@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { motion } from 'framer-motion'
-import { Heart, Info, PenLine, Pin, X } from 'lucide-react'
+import { Heart, Info, PenLine, Pin, PinOff, Share2, X } from 'lucide-react'
 import { CinemaImage } from './CinemaImage'
 import { VerdictSelector } from './VerdictSelector'
 
@@ -13,6 +13,7 @@ export function TouchActionSheet({
   onEditNote,
   onPinToHero,
   onToggleFavorite,
+  onShare,
   onChangeVerdict,
 }) {
   useEffect(() => {
@@ -34,7 +35,7 @@ export function TouchActionSheet({
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2, ease: EASE }}
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-[#000000]/80 md:hidden"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[#000000]/80"
     >
       <motion.div
         initial={{ y: '100%' }}
@@ -45,7 +46,7 @@ export function TouchActionSheet({
         role="dialog"
         aria-modal="true"
         aria-label={`${item.title} actions`}
-        className="w-full border-t border-[#242424] bg-[#000000] pb-[env(safe-area-inset-bottom)]"
+        className="w-full max-w-xl border border-b-0 border-[#242424] bg-[#000000] pb-[env(safe-area-inset-bottom)]"
       >
         <div className="flex items-start gap-3.5 border-b border-[#1A1A1A] p-4">
           <CinemaImage
@@ -120,6 +121,20 @@ export function TouchActionSheet({
             <span>Edit Memory Note</span>
           </button>
 
+          {onShare && (
+            <button
+              type="button"
+              onClick={() => {
+                onShare(item)
+                onClose()
+              }}
+              className="flex w-full items-center gap-3 px-5 py-3.5 text-left text-sm font-medium text-white active:bg-[#111111]"
+            >
+              <Share2 className="h-4 w-4 text-[#B3B3B3]" />
+              <span>Share Recommendation</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => {
@@ -128,8 +143,12 @@ export function TouchActionSheet({
             }}
             className="flex w-full items-center gap-3 px-5 py-3.5 text-left text-sm font-medium text-white active:bg-[#111111]"
           >
-            <Pin className={`h-4 w-4 ${item.isPinnedHero ? 'text-[#FF2A2A]' : 'text-[#B3B3B3]'}`} />
-            <span>{item.isPinnedHero ? 'Pinned to Hero' : 'Pin to Hero'}</span>
+            {item.isPinnedHero ? (
+              <PinOff className="h-4 w-4 text-[#FF2A2A]" />
+            ) : (
+              <Pin className="h-4 w-4 text-[#B3B3B3]" />
+            )}
+            <span>{item.isPinnedHero ? 'Unpin from Hero' : 'Pin to Hero'}</span>
           </button>
 
           <button

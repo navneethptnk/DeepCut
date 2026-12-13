@@ -86,19 +86,19 @@ export function Navbar({
               onTabChange('all')
               window.scrollTo({ top: 0, behavior: 'smooth' })
             }}
-            className="flex shrink-0 items-center gap-2 text-left focus:outline-none sm:gap-2.5"
+            className="flex shrink-0 items-center gap-1.5 text-left focus:outline-none sm:gap-2.5"
           >
             <img
               src="/deepcut-logo.png"
               alt="DeepCut logo"
-              className="h-6 w-auto object-contain sm:h-8"
+              className="h-5 w-auto object-contain sm:h-8"
             />
-            <span className="font-brand text-base font-normal text-white uppercase sm:text-[22px]">
+            <span className="font-brand text-[15px] font-normal text-white uppercase sm:text-[22px]">
               DEEPCUT
             </span>
             {isGames && (
               <span
-                className={`border border-[#FF2A2A] px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-widest text-[#FF2A2A] uppercase ${
+                className={`border border-[#FF2A2A] px-1 py-0.5 font-mono text-[9px] font-semibold tracking-widest text-[#FF2A2A] uppercase sm:px-1.5 sm:text-[10px] ${
                   showInput ? 'hidden sm:inline-block' : ''
                 }`}
               >
@@ -108,13 +108,14 @@ export function Navbar({
           </button>
 
           {archiveCount > 0 && (
-            <nav className="hidden h-full items-center gap-1 md:flex" aria-label="Archive Filters">
+            <nav className="hidden h-full items-center gap-1 lg:flex" aria-label="Archive Filters">
               {tabs.map((tab) => {
                 const active = activeTab === tab.id
                 return (
                   <button
                     key={tab.id}
                     type="button"
+                    data-tour={tab.id === 'categories' ? 'nav-categories' : undefined}
                     onClick={() => onTabChange(tab.id)}
                     className={`relative flex h-full items-center px-3 text-sm font-medium transition-colors duration-200 focus:outline-none ${
                       active ? 'text-white' : 'text-[#B3B3B3] hover:text-white'
@@ -140,9 +141,10 @@ export function Navbar({
           {!isGames ? (
             <button
               type="button"
+              data-tour="games-switch"
               onClick={() => onSectionChange('games')}
-              className={`h-8 items-center gap-1.5 border border-[#242424] bg-[#000000]/65 px-2.5 text-[11px] font-semibold text-[#D4D4D4] transition-colors duration-200 hover:border-[#FF2A2A] hover:text-white sm:h-9 sm:px-3 sm:text-xs ${
-                showInput ? 'hidden md:inline-flex' : 'inline-flex'
+              className={`h-8 items-center gap-1 border border-[#242424] bg-[#000000]/65 px-2 text-[11px] font-semibold text-[#D4D4D4] transition-colors duration-200 hover:border-[#FF2A2A] hover:text-white sm:h-9 sm:gap-1.5 sm:px-3 sm:text-xs ${
+                showInput ? 'hidden sm:inline-flex' : 'inline-flex'
               }`}
             >
               <Gamepad2 className="h-3.5 w-3.5 text-[#FF2A2A]" />
@@ -151,9 +153,10 @@ export function Navbar({
           ) : (
             <button
               type="button"
+              data-tour="games-switch"
               onClick={() => onSectionChange('cinema')}
-              className={`h-8 items-center gap-1.5 border border-[#242424] bg-[#000000]/65 px-2.5 text-[11px] font-semibold text-[#D4D4D4] transition-colors duration-200 hover:border-[#FF2A2A] hover:text-white sm:h-9 sm:px-3 sm:text-xs ${
-                showInput ? 'hidden md:inline-flex' : 'inline-flex'
+              className={`h-8 items-center gap-1 border border-[#242424] bg-[#000000]/65 px-2 text-[11px] font-semibold text-[#D4D4D4] transition-colors duration-200 hover:border-[#FF2A2A] hover:text-white sm:h-9 sm:gap-1.5 sm:px-3 sm:text-xs ${
+                showInput ? 'hidden sm:inline-flex' : 'inline-flex'
               }`}
             >
               <ArrowLeft className="h-3.5 w-3.5" />
@@ -216,8 +219,9 @@ export function Navbar({
 
           <button
             type="button"
+            data-tour="add-trigger"
             onClick={onOpenAdd}
-            className="hidden items-center gap-1.5 border border-[#E50914] bg-[#E50914] px-4 py-2 text-sm font-semibold text-white transition-colors duration-200 hover:border-[#FF2A2A] hover:bg-[#FF2A2A] md:flex"
+            className="hidden items-center gap-1.5 border border-[#E50914] bg-[#E50914] px-4 py-2 text-sm font-semibold text-white transition-colors duration-200 hover:border-[#FF2A2A] hover:bg-[#FF2A2A] lg:flex"
           >
             <Plus className="h-4 w-4 stroke-[2.5]" />
             <span>{isGames ? 'Add Game' : 'Add Title'}</span>
@@ -225,6 +229,7 @@ export function Navbar({
 
           <button
             type="button"
+            data-tour="settings-trigger"
             onClick={onOpenSettings}
             className="flex h-8 w-8 items-center justify-center border border-white/15 bg-[#000000]/45 text-[#CCCCCC] transition-colors duration-200 hover:border-[#FF2A2A] hover:text-white sm:h-9 sm:w-9"
             title="Settings & Backup"

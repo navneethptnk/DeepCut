@@ -1,13 +1,12 @@
 import { useState } from 'react'
 
-function CinemaImageContent({ src, fallbackSrc, alt, className, imgClassName }) {
+function CinemaImageContent({ sources, alt, className, imgClassName }) {
   const [loaded, setLoaded] = useState(false)
-  const [useFallback, setUseFallback] = useState(false)
-  const [failed, setFailed] = useState(false)
+  const [index, setIndex] = useState(0)
 
-  const activeSrc = useFallback && fallbackSrc ? fallbackSrc : src
+  const activeSrc = sources[index] || null
 
-  if (!activeSrc || failed) {
+  if (!activeSrc) {
     return (
       <div
         className={`flex items-center justify-center border border-[#1A1A1A] bg-[#000000] font-mono text-[11px] uppercase tracking-[0.1em] text-[#444444] ${className}`}
@@ -30,13 +29,14 @@ function CinemaImageContent({ src, fallbackSrc, alt, className, imgClassName }) 
         alt={alt || ''}
         loading="eager"
         decoding="async"
+        draggable={false}
         onLoad={() => setLoaded(true)}
         onError={() => {
-          if (!useFallback && fallbackSrc && fallbackSrc !== src) {
-            setUseFallback(true)
+          if (index + 1 < sources.length) {
+            setIndex((prev) => prev + 1)
             setLoaded(false)
           } else {
-            setFailed(true)
+            setIndex(sources.length)
             setLoaded(true)
           }
         }}
@@ -53,11 +53,12 @@ export function CinemaImage({
   className = '',
   imgClassName = '',
 }) {
+  const fallbacks = Array.isArray(fallbackSrc) ? fallbackSrc : [fallbackSrc]
+  const sources = Array.from(new Set([src, ...fallbacks].filter(Boolean)))
   return (
     <CinemaImageContent
-      key={`${src || 'empty'}-${fallbackSrc || 'none'}`}
-      src={src}
-      fallbackSrc={fallbackSrc}
+      key={sources.join('|') || 'empty'}
+      sources={sources}
       alt={alt}
       className={className}
       imgClassName={imgClassName}

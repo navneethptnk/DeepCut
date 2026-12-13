@@ -9,7 +9,7 @@
       "destination": "https://store.steampowered.com/api/:path*"
     },
     {
-      "source": "/games",
+      "source": "/(.*)",
       "destination": "/index.html"
     }
   ]

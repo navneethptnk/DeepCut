@@ -43,7 +43,7 @@ export function HeroBillboard({
   ].filter(Boolean)
 
   return (
-    <section className="relative h-[68vh] min-h-[480px] max-h-[820px] w-full overflow-hidden border-b border-[#1A1A1A] bg-[#000000] md:h-[78vh]">
+    <section className="relative mt-[calc(env(safe-area-inset-top)+3.5rem)] h-[64dvh] min-h-[440px] max-h-[820px] w-full overflow-hidden border-t border-b border-[#1A1A1A] bg-[#000000] sm:mt-[calc(env(safe-area-inset-top)+4.375rem)] md:mt-0 md:h-[78dvh] md:border-t-0">
       <AnimatePresence mode="wait">
         <motion.div
           key={`${item.id}-${isMobile ? 'm' : 'd'}`}
@@ -68,22 +68,23 @@ export function HeroBillboard({
         </motion.div>
       </AnimatePresence>
 
-      <div className="relative z-10 mx-auto flex h-full max-w-[1680px] flex-col justify-end px-4 pb-8 sm:px-8 sm:pb-12 lg:px-12 lg:pb-14">
+      <div className="relative z-10 mx-auto flex h-full max-w-[1680px] flex-col justify-end px-4 pt-6 pb-7 sm:px-8 sm:pb-12 md:pt-24 lg:px-12 lg:pb-14">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <AnimatePresence mode="wait">
             <motion.div
               key={item.id}
+              data-tour="hero-feature"
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.4, ease: EASE }}
-              className="max-w-xl border border-white/15 bg-[#000000]/58 p-5 backdrop-blur-[6px] sm:p-7"
+              className="max-w-xl border border-white/15 bg-[#000000]/58 p-4 backdrop-blur-[6px] sm:p-6 lg:p-7"
             >
               <p className="text-xs font-medium tracking-wide text-[#A3A3A3] sm:text-sm">
                 {eyebrowParts.join(' · ')}
               </p>
 
-              <h1 className="mt-2 font-display text-3xl leading-[1.06] font-extrabold text-white sm:text-5xl lg:text-[54px]">
+              <h1 className="mt-2 font-display text-[26px] leading-[1.08] font-extrabold text-white sm:text-4xl lg:text-[50px]">
                 {item.title}
               </h1>
 
@@ -101,11 +102,11 @@ export function HeroBillboard({
                 {item.overview}
               </p>
 
-              <div className="mt-5 flex flex-wrap items-center gap-3">
+              <div className="mt-4 flex flex-wrap items-center gap-2.5 sm:mt-5 sm:gap-3">
                 <button
                   type="button"
                   onClick={() => onOpenDetails(item)}
-                  className="inline-flex items-center gap-2 border border-white bg-white px-5 py-2.5 text-sm font-bold text-black transition-colors duration-200 hover:border-[#FF2A2A] hover:bg-[#FF2A2A] hover:text-white"
+                  className="inline-flex items-center gap-2 border border-white bg-white px-4 py-2 text-xs font-bold text-black transition-colors duration-200 hover:border-[#FF2A2A] hover:bg-[#FF2A2A] hover:text-white sm:px-5 sm:py-2.5 sm:text-sm"
                 >
                   <Info className="h-4 w-4" />
                   <span>Open Details</span>
@@ -114,7 +115,7 @@ export function HeroBillboard({
                 <button
                   type="button"
                   onClick={() => onEditNote(item)}
-                  className="inline-flex items-center gap-2 border border-white/25 bg-[#000000]/45 px-4 py-2.5 text-sm font-medium text-white transition-colors duration-200 hover:border-[#FF2A2A]"
+                  className="inline-flex items-center gap-2 border border-white/25 bg-[#000000]/45 px-3.5 py-2 text-xs font-medium text-white transition-colors duration-200 hover:border-[#FF2A2A] sm:px-4 sm:py-2.5 sm:text-sm"
                 >
                   <PenLine className="h-4 w-4" />
                   <span>Edit Note</span>

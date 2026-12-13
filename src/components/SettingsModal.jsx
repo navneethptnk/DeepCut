@@ -1,25 +1,44 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
-import { Check, Download, Eye, EyeOff, Trash2, Upload, X } from 'lucide-react'
+import {
+  Check,
+  CloudUpload,
+  Download,
+  Eye,
+  EyeOff,
+  Loader2,
+  LogOut,
+  RotateCcw,
+  Trash2,
+  Upload,
+  User,
+  X,
+} from 'lucide-react'
+import { readLegacyLocalBackup } from '../services/archiveRepository'
 
 const EASE = [0.22, 1, 0.36, 1]
 
 export function SettingsModal({
   section = 'cinema',
+  user,
   settings,
   archiveCount,
   gamesCount,
+  bucketCount = 0,
   onSaveSettings,
   onExportBackup,
   onImportBackup,
-  onLoadSamples,
+  onMigrateLegacyBackup,
   onClearArchive,
+  onRestartOnboarding,
+  onSignOut,
   onClose,
 }) {
   const isGames = section === 'games'
   const activeCount = isGames ? gamesCount : archiveCount
+  const totalVaultCount = archiveCount + gamesCount + bucketCount
 
-  const [tab, setTab] = useState('api')
+  const [tab, setTab] = useState('account')
   const [tmdbApiKey, setTmdbApiKey] = useState(settings.tmdbApiKey || '')
   const [omdbApiKey, setOmdbApiKey] = useState(settings.omdbApiKey || '')
   const [rawgApiKey, setRawgApiKey] = useState(settings.rawgApiKey || '')
@@ -29,7 +48,23 @@ export function SettingsModal({
   const [showRawg, setShowRawg] = useState(false)
   const [statusMessage, setStatusMessage] = useState(null)
   const [confirmClear, setConfirmClear] = useState(false)
+  const [busyAction, setBusyAction] = useState('')
   const fileInputRef = useRef(null)
+
+  const legacyBackup = useMemo(() => readLegacyLocalBackup(), [])
+  const legacyItemCount =
+    legacyBackup.archive.length +
+    legacyBackup.gamesArchive.length +
+    legacyBackup.bucketList.length +
+    legacyBackup.gamesBucketList.length
+
+  const displayName =
+    user?.user_metadata?.full_name ||
+    user?.user_metadata?.name ||
+    user?.email?.split('@')[0] ||
+    'DeepCut Member'
+  const avatarUrl = user?.user_metadata?.avatar_url || user?.user_metadata?.picture || ''
+  const authProvider = user?.app_metadata?.provider === 'google' ? 'Google' : 'Email'
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -47,28 +82,66 @@ export function SettingsModal({
     setStatusMessage({ text, tone })
   }
 
-  const handleSaveKeys = (e) => {
+  const handleSaveKeys = async (e) => {
     e.preventDefault()
-    onSaveSettings({
-      tmdbApiKey: tmdbApiKey.trim(),
-      omdbApiKey: omdbApiKey.trim(),
-      rawgApiKey: rawgApiKey.trim(),
-      providerMode,
-    })
-    notify('API settings saved.')
+    setBusyAction('keys')
+    try {
+      await onSaveSettings({
+        ...settings,
+        tmdbApiKey: tmdbApiKey.trim(),
+        omdbApiKey: omdbApiKey.trim(),
+        rawgApiKey: rawgApiKey.trim(),
+        providerMode,
+      })
+      notify('API settings synced to your account.')
+    } catch (err) {
+      notify(err?.message || 'Could not save settings.', 'error')
+    } finally {
+      setBusyAction('')
+    }
   }
 
   const handleImportFile = async (e) => {
     const file = e.target.files?.[0]
     if (!file) return
+    setBusyAction('import')
     try {
       const text = await file.text()
-      const counts = onImportBackup(text)
-      notify(`Restored ${counts.cinema} cinema & ${counts.games} game entries.`)
+      const counts = await onImportBackup(text)
+      notify(
+        `Synced ${counts.cinema} cinema, ${counts.games} games & ${counts.bucketList} bucket items.`
+      )
     } catch (err) {
       notify(err?.message || 'Failed to import JSON backup.', 'error')
     } finally {
+      setBusyAction('')
       e.target.value = ''
+    }
+  }
+
+  const handleMigrateLegacy = async () => {
+    if (!onMigrateLegacyBackup || busyAction) return
+    setBusyAction('legacy')
+    try {
+      const counts = await onMigrateLegacyBackup()
+      notify(
+        `Migrated ${counts.cinema} cinema, ${counts.games} games & ${counts.bucketList} bucket items to cloud.`
+      )
+    } catch (err) {
+      notify(err?.message || 'Failed to migrate local browser data.', 'error')
+    } finally {
+      setBusyAction('')
+    }
+  }
+
+  const handleSignOutClick = async () => {
+    if (!onSignOut || busyAction) return
+    setBusyAction('signout')
+    try {
+      await onSignOut()
+    } catch (err) {
+      notify(err?.message || 'Could not sign out.', 'error')
+      setBusyAction('')
     }
   }
 
@@ -79,7 +152,7 @@ export function SettingsModal({
       exit={{ opacity: 0 }}
       transition={{ duration: 0.22, ease: EASE }}
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-[#000000]/85 px-3 py-6 sm:px-6 sm:py-10"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto overscroll-contain bg-[#000000]/85 px-2.5 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-4 sm:items-center sm:px-6 sm:py-10"
     >
       <motion.div
         initial={{ opacity: 0, y: 14 }}
@@ -90,7 +163,7 @@ export function SettingsModal({
         role="dialog"
         aria-modal="true"
         aria-label="Settings"
-        className="my-auto w-full max-w-lg border border-[#242424] bg-[#000000]"
+        className="w-full max-w-lg border border-[#242424] bg-[#000000] sm:my-auto"
       >
         <div className="flex items-center justify-between border-b border-[#1A1A1A] px-5 py-4">
           <h2 className="font-display text-lg font-bold text-white">Settings</h2>
@@ -105,28 +178,24 @@ export function SettingsModal({
         </div>
 
         <div className="flex border-b border-[#1A1A1A] px-5">
-          <button
-            type="button"
-            onClick={() => setTab('api')}
-            className={`border-b-2 px-3 py-2.5 text-xs font-semibold ${
-              tab === 'api'
-                ? 'border-[#FF2A2A] text-white'
-                : 'border-transparent text-[#666666] hover:text-white'
-            }`}
-          >
-            API Keys
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('backup')}
-            className={`border-b-2 px-3 py-2.5 text-xs font-semibold ${
-              tab === 'backup'
-                ? 'border-[#FF2A2A] text-white'
-                : 'border-transparent text-[#666666] hover:text-white'
-            }`}
-          >
-            Backup &amp; Vault ({archiveCount + gamesCount})
-          </button>
+          {[
+            { id: 'account', label: 'Account' },
+            { id: 'api', label: 'API Keys' },
+            { id: 'backup', label: `Backup (${totalVaultCount})` },
+          ].map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className={`border-b-2 px-3 py-2.5 text-xs font-semibold ${
+                tab === item.id
+                  ? 'border-[#FF2A2A] text-white'
+                  : 'border-transparent text-[#666666] hover:text-white'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
 
         <div className="p-5 sm:p-6">
@@ -142,7 +211,98 @@ export function SettingsModal({
             </div>
           )}
 
-          {tab === 'api' ? (
+          {tab === 'account' ? (
+            <div className="space-y-4">
+              <div className="flex items-center gap-3.5 border border-[#1A1A1A] bg-[#000000] p-4">
+                {avatarUrl ? (
+                  <img
+                    src={avatarUrl}
+                    alt={displayName}
+                    referrerPolicy="no-referrer"
+                    className="h-12 w-12 shrink-0 border border-[#242424] object-cover"
+                  />
+                ) : (
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center border border-[#242424] bg-[#0A0A0A] text-[#888888]">
+                    <User className="h-5 w-5" />
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <p className="truncate font-display text-base font-bold text-white">
+                      {displayName}
+                    </p>
+                    <span className="border border-[#242424] px-1.5 py-0.5 font-mono text-[10px] text-[#888888] uppercase">
+                      {authProvider}
+                    </span>
+                  </div>
+                  <p className="truncate text-xs text-[#888888]">{user?.email || 'Signed in'}</p>
+                </div>
+              </div>
+
+              {legacyBackup.hasData && (
+                <div className="border border-[#242424] bg-[#000000] p-4">
+                  <p className="text-xs font-semibold text-white">
+                    Local browser archive detected ({legacyItemCount}{' '}
+                    {legacyItemCount === 1 ? 'item' : 'items'})
+                  </p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-[#888888]">
+                    Import entries saved locally on this browser into your private cloud vault.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction)}
+                    onClick={handleMigrateLegacy}
+                    className="mt-3 inline-flex items-center gap-2 border border-[#FF2A2A] bg-[#000000] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#FF2A2A] disabled:opacity-50"
+                  >
+                    {busyAction === 'legacy' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <CloudUpload className="h-3.5 w-3.5 text-[#FF2A2A]" />
+                    )}
+                    <span>Import Local Browser Data to Cloud</span>
+                  </button>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#1A1A1A] pt-4">
+                {onRestartOnboarding ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose()
+                      onRestartOnboarding()
+                    }}
+                    className="inline-flex items-center gap-1.5 border border-[#242424] bg-[#000000] px-3 py-2 text-xs font-medium text-[#CCCCCC] transition-colors hover:border-[#FF2A2A] hover:text-white"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Restart Walkthrough</span>
+                  </button>
+                ) : (
+                  <span className="text-xs text-[#666666]">
+                    Synced privately via Supabase RLS
+                  </span>
+                )}
+                <button
+                  type="button"
+                  disabled={Boolean(busyAction)}
+                  onClick={handleSignOutClick}
+                  className="inline-flex items-center gap-1.5 border border-[#2A2A2A] bg-[#000000] px-4 py-2 text-xs font-semibold text-rose-400 transition-colors hover:border-rose-500 hover:text-rose-300 disabled:opacity-50"
+                >
+                  {busyAction === 'signout' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <LogOut className="h-3.5 w-3.5" />
+                  )}
+                  <span>Sign Out</span>
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between pt-1 font-mono text-[11px] text-[#555555]">
+                <span>DeepCut v1.0</span>
+                <span>Synced via Supabase RLS</span>
+              </div>
+            </div>
+          ) : tab === 'api' ? (
             <form onSubmit={handleSaveKeys} className="space-y-4">
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-[#B3B3B3]">
@@ -242,9 +402,14 @@ export function SettingsModal({
               <div className="flex justify-end pt-1">
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1.5 border border-[#FF2A2A] bg-[#E50914] px-4 py-2 text-xs font-bold text-white hover:bg-[#FF2A2A]"
+                  disabled={busyAction === 'keys'}
+                  className="inline-flex items-center gap-1.5 border border-[#FF2A2A] bg-[#E50914] px-4 py-2 text-xs font-bold text-white hover:bg-[#FF2A2A] disabled:opacity-50"
                 >
-                  <Check className="h-3.5 w-3.5" />
+                  {busyAction === 'keys' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Check className="h-3.5 w-3.5" />
+                  )}
                   <span>Save Keys</span>
                 </button>
               </div>
@@ -266,10 +431,15 @@ export function SettingsModal({
 
                 <button
                   type="button"
+                  disabled={Boolean(busyAction)}
                   onClick={() => fileInputRef.current?.click()}
-                  className="flex items-center justify-center gap-2 border border-[#2A2A2A] bg-[#000000] px-4 py-3 text-xs font-semibold text-white hover:border-[#FF2A2A]"
+                  className="flex items-center justify-center gap-2 border border-[#2A2A2A] bg-[#000000] px-4 py-3 text-xs font-semibold text-white hover:border-[#FF2A2A] disabled:opacity-50"
                 >
-                  <Upload className="h-4 w-4 text-sky-400" />
+                  {busyAction === 'import' ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-sky-400" />
+                  ) : (
+                    <Upload className="h-4 w-4 text-sky-400" />
+                  )}
                   <span>Import JSON</span>
                 </button>
                 <input
@@ -281,20 +451,31 @@ export function SettingsModal({
                 />
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 border border-[#1A1A1A] bg-[#000000] px-4 py-3">
+              {legacyBackup.hasData && (
                 <button
                   type="button"
-                  onClick={() => {
-                    onLoadSamples()
-                    notify(isGames ? 'Sample games loaded.' : 'Sample suggestions loaded.')
-                  }}
-                  className="text-xs font-medium text-[#D4D4D4] hover:text-white hover:underline"
+                  disabled={Boolean(busyAction)}
+                  onClick={handleMigrateLegacy}
+                  className="flex w-full items-center justify-center gap-2 border border-[#242424] bg-[#000000] px-4 py-2.5 text-xs font-semibold text-[#E5E5E5] transition-colors hover:border-[#FF2A2A] hover:text-white disabled:opacity-50"
                 >
-                  {isGames ? 'Load sample games' : 'Load sample suggestions'}
+                  {busyAction === 'legacy' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <CloudUpload className="h-3.5 w-3.5 text-[#FF2A2A]" />
+                  )}
+                  <span>Import Local Browser Data to Cloud ({legacyItemCount})</span>
                 </button>
+              )}
 
-                {activeCount > 0 &&
-                  (!confirmClear ? (
+              {activeCount > 0 && (
+                <div className="flex items-center justify-between gap-3 border border-[#1A1A1A] bg-[#000000] px-4 py-3">
+                  <span className="text-xs text-[#666666]">
+                    {isGames
+                      ? `${gamesCount} ${gamesCount === 1 ? 'game' : 'games'} in cloud`
+                      : `${archiveCount} ${archiveCount === 1 ? 'title' : 'titles'} in cloud`}
+                  </span>
+
+                  {!confirmClear ? (
                     <button
                       type="button"
                       onClick={() => setConfirmClear(true)}
@@ -307,12 +488,20 @@ export function SettingsModal({
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => {
-                          onClearArchive()
-                          setConfirmClear(false)
-                          notify(isGames ? 'Games archive cleared.' : 'Cinema archive cleared.')
+                        disabled={Boolean(busyAction)}
+                        onClick={async () => {
+                          setBusyAction('clear')
+                          try {
+                            await onClearArchive()
+                            setConfirmClear(false)
+                            notify(isGames ? 'Games archive cleared.' : 'Cinema archive cleared.')
+                          } catch (err) {
+                            notify(err?.message || 'Failed to clear archive.', 'error')
+                          } finally {
+                            setBusyAction('')
+                          }
                         }}
-                        className="border border-rose-500 bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white"
+                        className="border border-rose-500 bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-50"
                       >
                         Confirm
                       </button>
@@ -324,8 +513,9 @@ export function SettingsModal({
                         Cancel
                       </button>
                     </div>
-                  ))}
-              </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

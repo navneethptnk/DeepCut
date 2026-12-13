@@ -1,14 +1,39 @@
 import { getRatingTier, migrateNumericRatingToTier } from '../utils/ratings'
+import { requireSupabase } from './supabaseClient'
 
 const ARCHIVE_STORAGE_KEY = 'deepcut.archive.v1'
 const GAMES_STORAGE_KEY = 'deepcut.games.v1'
+const BUCKET_STORAGE_KEY = 'deepcut.bucketlist.v1'
+const GAMES_BUCKET_STORAGE_KEY = 'deepcut.games.bucketlist.v1'
 const SETTINGS_STORAGE_KEY = 'deepcut.settings.v1'
+const BUCKET_HIDDEN_KEY = 'deepcut.bucketlist.hidden.v1'
+const ONBOARDING_STORAGE_KEY = 'deepcut.onboarding.completed.v1'
+
+const VAULT_ENTRIES_TABLE = 'vault_entries'
+const USER_SETTINGS_TABLE = 'user_settings'
 
 const DEFAULT_SETTINGS = {
   tmdbApiKey: '',
   omdbApiKey: '',
   rawgApiKey: '',
   providerMode: 'auto',
+  bucketListHidden: false,
+}
+
+function storageGet(key) {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function storageSet(key, value) {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // Ignore storage quota / private mode errors
+  }
 }
 
 function safeParse(raw, fallback) {
@@ -20,7 +45,7 @@ function safeParse(raw, fallback) {
   }
 }
 
-function normalizeItem(item, defaultMediaType = 'movie') {
+export function normalizeItem(item, defaultMediaType = 'movie') {
   const tier = item.ratingTier
     ? getRatingTier(item.ratingTier).id
     : migrateNumericRatingToTier(item.personalRating)
@@ -44,7 +69,10 @@ function normalizeItem(item, defaultMediaType = 'movie') {
     platforms: Array.isArray(item.platforms) ? item.platforms.filter(Boolean) : [],
     genres: Array.isArray(item.genres) ? item.genres.filter(Boolean) : [],
     overview: String(item.overview || ''),
-    tmdbRating: typeof item.tmdbRating === 'number' ? item.tmdbRating : null,
+    tmdbRating:
+      item.tmdbRating !== null && item.tmdbRating !== undefined && !Number.isNaN(Number(item.tmdbRating))
+        ? Number(item.tmdbRating)
+        : null,
     ratingTier: tier,
     cast: Array.isArray(item.cast) ? item.cast.filter(Boolean) : [],
     posterUrl: item.posterUrl || null,
@@ -52,119 +80,353 @@ function normalizeItem(item, defaultMediaType = 'movie') {
     backdropHeroUrl: item.backdropHeroUrl || item.backdropCardUrl || null,
     memoryNote: String(item.memoryNote || ''),
     customTags: Array.isArray(item.customTags) ? item.customTags.filter(Boolean) : [],
-    dateWatched: String(item.dateWatched || new Date().toISOString().slice(0, 10)),
-    addedAt: typeof item.addedAt === 'number' ? item.addedAt : Date.now(),
+    dateWatched: item.dateWatched ? String(item.dateWatched).trim() : '',
+    addedAt:
+      item.addedAt !== null && item.addedAt !== undefined && !Number.isNaN(Number(item.addedAt))
+        ? Number(item.addedAt)
+        : Date.now(),
     isPinnedHero: Boolean(item.isPinnedHero),
     isFavorite: Boolean(item.isFavorite),
   }
 }
 
-function createRepository(storageKey, defaultMediaType) {
+function mapRowToItem(row) {
+  return normalizeItem(
+    {
+      id: row.client_id,
+      source: row.source,
+      externalId: row.external_id,
+      mediaType: row.media_type,
+      title: row.title,
+      releaseYear: row.release_year,
+      certification: row.certification,
+      runtimeDisplay: row.runtime_display,
+      platforms: row.platforms,
+      genres: row.genres,
+      overview: row.overview,
+      tmdbRating: row.tmdb_rating,
+      ratingTier: row.rating_tier,
+      cast: row.cast_list,
+      posterUrl: row.poster_url,
+      backdropCardUrl: row.backdrop_card_url,
+      backdropHeroUrl: row.backdrop_hero_url,
+      memoryNote: row.memory_note,
+      customTags: row.custom_tags,
+      dateWatched: row.date_watched,
+      addedAt: row.added_at,
+      isPinnedHero: row.is_pinned_hero,
+      isFavorite: row.is_favorite,
+    },
+    row.media_type
+  )
+}
+
+function mapItemToRow(section, listType, userId, item) {
+  const defaultMediaType = section === 'games' ? 'game' : 'movie'
+  const normalized = normalizeItem(item, defaultMediaType)
+
   return {
-    getAll() {
-      const parsed = safeParse(localStorage.getItem(storageKey), [])
-      if (!Array.isArray(parsed)) return []
-      return parsed.map((item) => normalizeItem(item, defaultMediaType))
-    },
+    user_id: userId,
+    client_id: normalized.id,
+    section,
+    list_type: listType,
+    source: normalized.source,
+    external_id:
+      normalized.externalId !== undefined && normalized.externalId !== null
+        ? String(normalized.externalId)
+        : null,
+    media_type: normalized.mediaType,
+    title: normalized.title,
+    release_year: normalized.releaseYear,
+    certification: normalized.certification,
+    runtime_display: normalized.runtimeDisplay,
+    platforms: normalized.platforms,
+    genres: normalized.genres,
+    overview: normalized.overview,
+    tmdb_rating: normalized.tmdbRating,
+    rating_tier: normalized.ratingTier,
+    cast_list: normalized.cast,
+    poster_url: normalized.posterUrl,
+    backdrop_card_url: normalized.backdropCardUrl,
+    backdrop_hero_url: normalized.backdropHeroUrl,
+    memory_note: normalized.memoryNote,
+    custom_tags: normalized.customTags,
+    date_watched: normalized.dateWatched || null,
+    added_at: normalized.addedAt,
+    is_pinned_hero: listType === 'archive' ? normalized.isPinnedHero : false,
+    is_favorite: normalized.isFavorite,
+  }
+}
 
-    saveAll(items) {
-      const normalized = items.map((item) => normalizeItem(item, defaultMediaType))
-      localStorage.setItem(storageKey, JSON.stringify(normalized))
-      return normalized
-    },
+function mapSettingsRowToModel(row) {
+  if (!row) return { ...DEFAULT_SETTINGS }
+  return {
+    tmdbApiKey: String(row.tmdb_api_key || ''),
+    omdbApiKey: String(row.omdb_api_key || ''),
+    rawgApiKey: String(row.rawg_api_key || ''),
+    providerMode: ['auto', 'tmdb', 'omdb'].includes(row.provider_mode) ? row.provider_mode : 'auto',
+    bucketListHidden: Boolean(row.bucket_list_hidden),
+  }
+}
 
-    upsert(item) {
-      const current = this.getAll()
-      const normalized = normalizeItem(item, defaultMediaType)
-      const existsIndex = current.findIndex((entry) => entry.id === normalized.id)
+function mapSettingsModelToRow(userId, settings) {
+  const merged = { ...DEFAULT_SETTINGS, ...settings }
+  return {
+    user_id: userId,
+    tmdb_api_key: String(merged.tmdbApiKey || '').trim(),
+    omdb_api_key: String(merged.omdbApiKey || '').trim(),
+    rawg_api_key: String(merged.rawgApiKey || '').trim(),
+    provider_mode: ['auto', 'tmdb', 'omdb'].includes(merged.providerMode)
+      ? merged.providerMode
+      : 'auto',
+    bucket_list_hidden: Boolean(merged.bucketListHidden),
+  }
+}
 
-      let next =
-        existsIndex >= 0
-          ? current.map((entry, idx) => (idx === existsIndex ? normalized : entry))
-          : [normalized, ...current]
+async function fetchVault(section, listType, userId) {
+  const client = requireSupabase()
+  const { data, error } = await client
+    .from(VAULT_ENTRIES_TABLE)
+    .select('*')
+    .eq('user_id', userId)
+    .eq('section', section)
+    .eq('list_type', listType)
+    .order('added_at', { ascending: false })
 
-      if (normalized.isPinnedHero) {
-        next = next.map((entry) => ({
-          ...entry,
-          isPinnedHero: entry.id === normalized.id,
-        }))
-      }
+  if (error) throw error
+  return (data || []).map(mapRowToItem)
+}
 
-      return this.saveAll(next)
-    },
+export async function fetchAllUserVaults(userId) {
+  const [archive, gamesArchive, bucketList, gamesBucketList] = await Promise.all([
+    fetchVault('cinema', 'archive', userId),
+    fetchVault('games', 'archive', userId),
+    fetchVault('cinema', 'bucket_list', userId),
+    fetchVault('games', 'bucket_list', userId),
+  ])
+  return { archive, gamesArchive, bucketList, gamesBucketList }
+}
 
-    update(id, patch) {
-      const current = this.getAll()
-      const next = current.map((entry) => {
-        if (entry.id !== id) {
-          return patch.isPinnedHero ? { ...entry, isPinnedHero: false } : entry
+export async function pinVaultHero(section, clientId) {
+  const client = requireSupabase()
+  const { error } = await client.rpc('pin_vault_entry', {
+    p_section: section,
+    p_client_id: clientId,
+  })
+  if (error) throw error
+}
+
+export async function upsertVaultItem(section, listType, userId, item) {
+  const client = requireSupabase()
+  const row = mapItemToRow(section, listType, userId, item)
+  const shouldPinHero = listType === 'archive' && row.is_pinned_hero
+
+  const { data, error } = await client
+    .from(VAULT_ENTRIES_TABLE)
+    .upsert(shouldPinHero ? { ...row, is_pinned_hero: false } : row, {
+      onConflict: 'user_id,section,list_type,client_id',
+    })
+    .select()
+    .single()
+
+  if (error) throw error
+
+  const mapped = mapRowToItem(data)
+  if (shouldPinHero) {
+    await pinVaultHero(section, mapped.id)
+    return { ...mapped, isPinnedHero: true }
+  }
+  return mapped
+}
+
+export async function upsertVaultBatch(section, listType, userId, items) {
+  if (!Array.isArray(items) || items.length === 0) return []
+  const client = requireSupabase()
+
+  let pinnedClientId = null
+  const seenIds = new Set()
+  const rows = []
+
+  for (const rawItem of items) {
+    const row = mapItemToRow(section, listType, userId, rawItem)
+    if (seenIds.has(row.client_id)) continue
+    seenIds.add(row.client_id)
+
+    if (listType === 'archive' && row.is_pinned_hero && !pinnedClientId) {
+      pinnedClientId = row.client_id
+    }
+    rows.push({ ...row, is_pinned_hero: false })
+  }
+
+  const { data, error } = await client
+    .from(VAULT_ENTRIES_TABLE)
+    .upsert(rows, { onConflict: 'user_id,section,list_type,client_id' })
+    .select()
+
+  if (error) throw error
+
+  if (pinnedClientId) {
+    await pinVaultHero(section, pinnedClientId)
+  }
+
+  return (data || []).map((row) => {
+    const mapped = mapRowToItem(row)
+    return pinnedClientId && mapped.id === pinnedClientId
+      ? { ...mapped, isPinnedHero: true }
+      : mapped
+  })
+}
+
+export async function deleteVaultItem(section, listType, userId, clientId) {
+  const client = requireSupabase()
+  const { error } = await client
+    .from(VAULT_ENTRIES_TABLE)
+    .delete()
+    .eq('user_id', userId)
+    .eq('section', section)
+    .eq('list_type', listType)
+    .eq('client_id', clientId)
+
+  if (error) throw error
+}
+
+export async function clearVault(section, listType, userId) {
+  const client = requireSupabase()
+  const { error } = await client
+    .from(VAULT_ENTRIES_TABLE)
+    .delete()
+    .eq('user_id', userId)
+    .eq('section', section)
+    .eq('list_type', listType)
+
+  if (error) throw error
+}
+
+export async function fetchUserSettings(userId) {
+  const client = requireSupabase()
+  const { data, error } = await client
+    .from(USER_SETTINGS_TABLE)
+    .select('*')
+    .eq('user_id', userId)
+    .maybeSingle()
+
+  if (error) throw error
+  return mapSettingsRowToModel(data)
+}
+
+export async function saveUserSettings(userId, settings) {
+  const client = requireSupabase()
+  const row = mapSettingsModelToRow(userId, settings)
+  const { data, error } = await client
+    .from(USER_SETTINGS_TABLE)
+    .upsert(row, { onConflict: 'user_id' })
+    .select()
+    .single()
+
+  if (error) throw error
+  return mapSettingsRowToModel(data)
+}
+
+export function readLegacyLocalBackup() {
+  const rawArchive = safeParse(storageGet(ARCHIVE_STORAGE_KEY), [])
+  const rawGames = safeParse(storageGet(GAMES_STORAGE_KEY), [])
+  const rawBucket = safeParse(storageGet(BUCKET_STORAGE_KEY), [])
+  const rawGamesBucket = safeParse(storageGet(GAMES_BUCKET_STORAGE_KEY), [])
+  const rawSettings = safeParse(storageGet(SETTINGS_STORAGE_KEY), null)
+  const rawHidden = storageGet(BUCKET_HIDDEN_KEY)
+
+  const archive = Array.isArray(rawArchive)
+    ? rawArchive.map((item) => normalizeItem(item, 'movie'))
+    : []
+  const gamesArchive = Array.isArray(rawGames)
+    ? rawGames.map((item) => normalizeItem(item, 'game'))
+    : []
+  const bucketList = Array.isArray(rawBucket)
+    ? rawBucket.map((item) => normalizeItem(item, 'movie'))
+    : []
+  const gamesBucketList = Array.isArray(rawGamesBucket)
+    ? rawGamesBucket.map((item) => normalizeItem(item, 'game'))
+    : []
+
+  const settings =
+    rawSettings || rawHidden !== null
+      ? {
+          ...DEFAULT_SETTINGS,
+          ...(rawSettings || {}),
+          bucketListHidden:
+            rawHidden !== null ? rawHidden === 'true' : Boolean(rawSettings?.bucketListHidden),
         }
-        return normalizeItem({ ...entry, ...patch }, defaultMediaType)
-      })
-      return this.saveAll(next)
-    },
+      : null
 
-    remove(id) {
-      const next = this.getAll().filter((entry) => entry.id !== id)
-      return this.saveAll(next)
-    },
+  const hasData =
+    archive.length > 0 ||
+    gamesArchive.length > 0 ||
+    bucketList.length > 0 ||
+    gamesBucketList.length > 0 ||
+    Boolean(
+      settings &&
+        (settings.tmdbApiKey || settings.omdbApiKey || settings.rawgApiKey || settings.bucketListHidden)
+    )
 
-    pinToHero(id) {
-      const next = this.getAll().map((entry) => ({
-        ...entry,
-        isPinnedHero: entry.id === id,
-      }))
-      return this.saveAll(next)
-    },
-
-    clearAll() {
-      localStorage.removeItem(storageKey)
-      return []
-    },
-  }
-}
-
-export const archiveRepository = createRepository(ARCHIVE_STORAGE_KEY, 'movie')
-export const gamesRepository = createRepository(GAMES_STORAGE_KEY, 'game')
-
-export function exportFullBackupPayload() {
   return {
-    app: 'DeepCut',
-    version: 3,
-    exportedAt: new Date().toISOString(),
-    items: archiveRepository.getAll(),
-    games: gamesRepository.getAll(),
+    hasData,
+    archive,
+    gamesArchive,
+    bucketList,
+    gamesBucketList,
+    settings,
   }
 }
 
-export function importFullBackupPayload(rawJson) {
+export function parseBackupPayload(rawJson) {
   const parsed = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson
   const cinemaItems = Array.isArray(parsed) ? parsed : parsed?.items
   const gameItems = Array.isArray(parsed?.games) ? parsed.games : null
+  const bucketItems = Array.isArray(parsed?.bucketList) ? parsed.bucketList : null
+  const gamesBucketItems = Array.isArray(parsed?.gamesBucketList) ? parsed.gamesBucketList : null
 
-  if (!Array.isArray(cinemaItems) && !Array.isArray(gameItems)) {
+  if (
+    !Array.isArray(cinemaItems) &&
+    !Array.isArray(gameItems) &&
+    !Array.isArray(bucketItems) &&
+    !Array.isArray(gamesBucketItems)
+  ) {
     throw new Error('Invalid DeepCut backup file format.')
   }
 
-  const savedCinema = Array.isArray(cinemaItems)
-    ? archiveRepository.saveAll(cinemaItems)
-    : archiveRepository.getAll()
-  const savedGames = Array.isArray(gameItems)
-    ? gamesRepository.saveAll(gameItems)
-    : gamesRepository.getAll()
-
-  return { cinema: savedCinema, games: savedGames }
+  return {
+    cinema: Array.isArray(cinemaItems)
+      ? cinemaItems.map((item) => normalizeItem(item, 'movie'))
+      : null,
+    games: Array.isArray(gameItems)
+      ? gameItems.map((item) => normalizeItem(item, 'game'))
+      : null,
+    bucketList: Array.isArray(bucketItems)
+      ? bucketItems.map((item) => normalizeItem(item, 'movie'))
+      : null,
+    gamesBucketList: Array.isArray(gamesBucketItems)
+      ? gamesBucketItems.map((item) => normalizeItem(item, 'game'))
+      : null,
+  }
 }
 
-export const settingsRepository = {
-  get() {
-    const parsed = safeParse(localStorage.getItem(SETTINGS_STORAGE_KEY), {})
-    return { ...DEFAULT_SETTINGS, ...parsed }
-  },
+export function exportFullBackupPayload(vaults) {
+  return {
+    app: 'DeepCut',
+    appVersion: '1.0.0',
+    version: 4,
+    exportedAt: new Date().toISOString(),
+    items: vaults?.items ?? [],
+    games: vaults?.games ?? [],
+    bucketList: vaults?.bucketList ?? [],
+    gamesBucketList: vaults?.gamesBucketList ?? [],
+  }
+}
 
-  save(nextSettings) {
-    const merged = { ...DEFAULT_SETTINGS, ...nextSettings }
-    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(merged))
-    return merged
-  },
+export function hasCompletedOnboarding() {
+  return storageGet(ONBOARDING_STORAGE_KEY) === 'true'
+}
+
+export function markOnboardingCompleted() {
+  storageSet(ONBOARDING_STORAGE_KEY, 'true')
 }

@@ -16,6 +16,8 @@
     scroll-behavior: smooth;
     scrollbar-width: none;
     -ms-overflow-style: none;
+    touch-action: manipulation;
+    overscroll-behavior-y: contain;
   }
 
   html::-webkit-scrollbar,
@@ -31,6 +33,8 @@
     scrollbar-width: none;
     -ms-overflow-style: none;
     -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+    overscroll-behavior-y: contain;
   }
 }
 

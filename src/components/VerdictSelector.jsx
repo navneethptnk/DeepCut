@@ -26,8 +26,10 @@ export function VerdictSelector({ value, onChange, layoutId = 'verdict-pill', co
             role="radio"
             aria-checked={active}
             onClick={() => onChange(tier.id)}
-            className={`relative flex items-center justify-center gap-1.5 border-r border-[#1A1A1A] last:border-r-0 ${
-              compact ? 'px-2 py-2 text-[11px]' : 'px-3 py-2.5 text-xs'
+            className={`relative flex items-center justify-center gap-1 border-r border-[#1A1A1A] last:border-r-0 sm:gap-1.5 ${
+              compact
+                ? 'px-1 py-2 text-[10px] sm:px-2 sm:text-[11px]'
+                : 'px-1 py-2.5 text-[10px] sm:px-3 sm:text-xs'
             } font-semibold transition-colors duration-300 focus:outline-none`}
           >
             {active && (
@@ -47,7 +49,7 @@ export function VerdictSelector({ value, onChange, layoutId = 'verdict-pill', co
             )}
 
             <span
-              className={`relative z-10 h-1.5 w-1.5 transition-colors duration-300 ${
+              className={`relative z-10 h-1 w-1 shrink-0 transition-colors duration-300 sm:h-1.5 sm:w-1.5 ${
                 active ? 'bg-current opacity-85' : tier.dotClass
               }`}
               style={active ? { color: palette.text } : undefined}

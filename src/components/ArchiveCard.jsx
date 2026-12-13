@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Heart, Info, PenLine, Pin } from 'lucide-react'
-import { useIsMobile } from '../hooks/useIsMobile'
+import { Heart, Info, PenLine, Pin, PinOff } from 'lucide-react'
+import { useIsMobile, useIsTouchDevice } from '../hooks/useIsMobile'
 import { getRatingTier } from '../utils/ratings'
 import { CinemaImage } from './CinemaImage'
 
@@ -18,6 +18,7 @@ export function ArchiveCard({
   gridMode = false,
 }) {
   const isMobile = useIsMobile()
+  const isTouch = useIsTouchDevice()
   const [expanded, setExpanded] = useState(false)
   const timerRef = useRef(null)
   const longPressTimerRef = useRef(null)
@@ -34,7 +35,7 @@ export function ArchiveCard({
   }, [])
 
   const handleMouseEnter = () => {
-    if (isMobile || window.matchMedia('(hover: none)').matches) return
+    if (isMobile || isTouch || window.matchMedia('(hover: none)').matches) return
     if (timerRef.current) clearTimeout(timerRef.current)
     timerRef.current = setTimeout(() => {
       setExpanded(true)
@@ -62,7 +63,7 @@ export function ArchiveCard({
   }
 
   const handleTouchStart = (e) => {
-    if (!isMobile || e.touches.length !== 1) return
+    if ((!isMobile && !isTouch) || e.touches.length !== 1) return
     const touch = e.touches[0]
     touchStartRef.current = { x: touch.clientX, y: touch.clientY }
     suppressNextClickRef.current = false
@@ -113,7 +114,7 @@ export function ArchiveCard({
       onTouchEnd={clearLongPress}
       onTouchCancel={clearLongPress}
       onContextMenu={(e) => {
-        if (isMobile) {
+        if (isMobile || isTouch) {
           e.preventDefault()
           onLongPress?.(item)
         }
@@ -218,10 +219,14 @@ export function ArchiveCard({
                           ? 'border-[#FF2A2A] bg-[#FF2A2A] text-white'
                           : 'border-[#242424] bg-[#000000] text-[#CCCCCC] hover:border-[#FF2A2A] hover:text-white'
                       }`}
-                      title={item.isPinnedHero ? 'Pinned to Hero' : 'Pin to Hero'}
-                      aria-label="Pin to Hero"
+                      title={item.isPinnedHero ? 'Unpin from Hero' : 'Pin to Hero'}
+                      aria-label={item.isPinnedHero ? 'Unpin from Hero' : 'Pin to Hero'}
                     >
-                      <Pin className="h-3 w-3" />
+                      {item.isPinnedHero ? (
+                        <PinOff className="h-3 w-3" />
+                      ) : (
+                        <Pin className="h-3 w-3" />
+                      )}
                     </button>
                     <button
                       type="button"
