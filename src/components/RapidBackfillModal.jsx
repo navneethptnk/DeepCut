@@ -13,6 +13,7 @@ import {
   resetSessionFilterFeed,
 } from '../services/rapidBackfillEngine'
 import { LANGUAGE_OPTIONS, normalizeLanguageCode } from '../utils/languages'
+import { buildOrderedArtworkSources } from '../utils/mediaAspect'
 import { RATING_TIERS } from '../utils/ratings'
 import { CinemaImage } from './CinemaImage'
 
@@ -121,6 +122,11 @@ export function RapidBackfillModal({
     exclusionRef.current = exclusionIndex
   }, [exclusionIndex])
 
+  const settingsRef = useRef(settings)
+  useEffect(() => {
+    settingsRef.current = settings
+  }, [settings])
+
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.key === 'Escape' && !isDetailOpen) {
@@ -179,7 +185,7 @@ export function RapidBackfillModal({
         const result = await fetchBackfillBatch({
           section: targetSection,
           filter: targetFilter,
-          settings,
+          settings: settingsRef.current,
           preferredLanguages,
           exclusionIndex: exclusionRef.current,
           session: sessionRef.current,
@@ -204,7 +210,7 @@ export function RapidBackfillModal({
         }
       }
     },
-    [activeSection, activeFilter, preferredLanguages, settings]
+    [activeSection, activeFilter, preferredLanguages]
   )
 
   useEffect(() => {
@@ -216,7 +222,7 @@ export function RapidBackfillModal({
     fetchBackfillBatch({
       section: activeSection,
       filter: activeFilter,
-      settings,
+      settings: settingsRef.current,
       preferredLanguages,
       exclusionIndex: exclusionRef.current,
       session: sessionRef.current,
@@ -237,7 +243,7 @@ export function RapidBackfillModal({
     return () => {
       cancelled = true
     }
-  }, [activeSection, activeFilter, showLanguageGate, preferredLanguagesKey, preferredLanguages, settings])
+  }, [activeSection, activeFilter, showLanguageGate, preferredLanguagesKey, preferredLanguages])
 
   // Infinite scroll sentinel appends strictly below existing cards
   useEffect(() => {
@@ -252,7 +258,7 @@ export function RapidBackfillModal({
           loadBatch({ reset: false })
         }
       },
-      { root, rootMargin: '260px' }
+      { root, rootMargin: '420px' }
     )
 
     observer.observe(el)
@@ -597,9 +603,10 @@ export function RapidBackfillModal({
                     Cancel
                   </button>
                 ) : (
-                  <span className="text-[11px] text-[#666666]">
-                    Editable anytime from the top bar or Settings.
-                  </span>
+                <span className="text-[11px] text-[#666666]">
+                  {draftLanguages.length} {draftLanguages.length === 1 ? 'language' : 'languages'}{' '}
+                  selected · Editable anytime
+                </span>
                 )}
 
                 <button
@@ -686,13 +693,24 @@ export function RapidBackfillModal({
                     >
                       {/* Full-bleed 2:3 Poster */}
                       <div className="relative aspect-[2/3] w-full overflow-hidden bg-[#080808]">
-                        <CinemaImage
-                          src={item.posterUrl}
-                          fallbackSrc={item.fallbackPosterUrl || item.backdropCardUrl}
-                          alt={item.title}
-                          className="h-full w-full"
-                          imgClassName="object-cover"
-                        />
+                        {(() => {
+                          const posterSources = buildOrderedArtworkSources(
+                            [item.posterUrl, item.fallbackPosterUrl, item.backdropCardUrl],
+                            'poster',
+                            activeSection,
+                            item
+                          )
+                          return (
+                            <CinemaImage
+                              src={posterSources[0] || null}
+                              fallbackSrc={posterSources.slice(1)}
+                              alt={item.title}
+                              expectedOrientation="portrait"
+                              className="h-full w-full"
+                              imgClassName="object-cover"
+                            />
+                          )
+                        })()}
 
                         {/* Top-right minimal icon actions: + Bucket List & × Dismiss */}
                         <div className="absolute top-2 right-2 z-10 flex items-center gap-1.5">

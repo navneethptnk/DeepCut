@@ -4,14 +4,31 @@ const MOBILE_QUERY = '(max-width: 767px)'
 const TOUCH_QUERY = '(hover: none), (pointer: coarse)'
 
 function createMediaStore(query) {
+  let mql = null
+  let currentMatches = false
+  const listeners = new Set()
+
+  const ensureInit = () => {
+    if (typeof window === 'undefined' || mql) return
+    mql = window.matchMedia(query)
+    currentMatches = mql.matches
+    mql.addEventListener('change', (event) => {
+      currentMatches = event.matches
+      listeners.forEach((cb) => cb())
+    })
+  }
+
   return {
     subscribe(callback) {
-      const mql = window.matchMedia(query)
-      mql.addEventListener('change', callback)
-      return () => mql.removeEventListener('change', callback)
+      ensureInit()
+      listeners.add(callback)
+      return () => {
+        listeners.delete(callback)
+      }
     },
     getSnapshot() {
-      return window.matchMedia(query).matches
+      ensureInit()
+      return currentMatches
     },
     getServerSnapshot() {
       return false

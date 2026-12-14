@@ -289,10 +289,6 @@ const GAME_CATEGORY_RULES = [
 export const STUDIO_CATEGORIES = ['Marvel Studios', 'DC Studios', 'Pixar']
 const STUDIO_SET = new Set(STUDIO_CATEGORIES)
 
-export function isStudioCategory(categoryName) {
-  return STUDIO_SET.has(categoryName)
-}
-
 function normalizeStudioTitle(title) {
   return String(title || '')
     .toLowerCase()

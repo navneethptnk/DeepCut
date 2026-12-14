@@ -1,4 +1,14 @@
 import { normalizeLanguageCode } from '../utils/languages'
+import {
+  extractImdbId,
+  isCrossMediaCorruptedUrl,
+  isLikelyPortraitUrl,
+  upgradeArtworkUrl,
+} from '../utils/mediaAspect'
+
+const CINEMETA_BASE_URL = 'https://v3-cinemeta.strem.io/meta'
+const enrichLookupCache = new Map()
+const wikidataCertCache = new Map()
 
 const TMDB_BASE_URL = 'https://api.themoviedb.org/3'
 const TMDB_IMG_BASE = 'https://image.tmdb.org/t/p'
@@ -128,8 +138,8 @@ async function searchTmdbMulti(query, apiKey) {
         title: title || 'Untitled',
         releaseYear: rawDate ? rawDate.slice(0, 4) : '',
         overview: entry.overview || '',
-        posterUrl: buildTmdbImage(entry.poster_path, 'w500'),
-        backdropCardUrl: buildTmdbImage(entry.backdrop_path, 'w780'),
+        posterUrl: buildTmdbImage(entry.poster_path, 'w780'),
+        backdropCardUrl: buildTmdbImage(entry.backdrop_path, 'w1280'),
         tmdbRating:
           typeof entry.vote_average === 'number' && entry.vote_average > 0
             ? Number(entry.vote_average.toFixed(1))
@@ -160,21 +170,29 @@ function extractTmdbCertification(data, endpoint) {
 
 async function fetchWikidataCertification(imdbId) {
   if (!imdbId || !/^tt\d+$/.test(imdbId)) return ''
+  if (wikidataCertCache.has(imdbId)) return wikidataCertCache.get(imdbId)
+
   const sparql = `SELECT ?mpa WHERE { ?item wdt:P345 "${imdbId}" . ?item wdt:P1657 ?mpa . } LIMIT 1`
   const url = `${WIKIDATA_SPARQL_URL}?format=json&query=${encodeURIComponent(sparql)}`
   try {
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 8000)
+    const timer = setTimeout(() => controller.abort(), 3000)
     const response = await fetch(url, {
       headers: { Accept: 'application/sparql-results+json' },
       signal: controller.signal,
     })
     clearTimeout(timer)
-    if (!response.ok) return ''
+    if (!response.ok) {
+      wikidataCertCache.set(imdbId, '')
+      return ''
+    }
     const json = await response.json()
     const qid = json?.results?.bindings?.[0]?.mpa?.value?.split('/').pop()
-    return (qid && WIKIDATA_MPA_QIDS[qid]) || ''
+    const cert = (qid && WIKIDATA_MPA_QIDS[qid]) || ''
+    wikidataCertCache.set(imdbId, cert)
+    return cert
   } catch {
+    wikidataCertCache.set(imdbId, '')
     return ''
   }
 }
@@ -270,8 +288,8 @@ async function fetchTmdbDetails(mediaType, id, apiKey) {
     cast: Array.isArray(data.credits?.cast)
       ? data.credits.cast.slice(0, 6).map((person) => person.name)
       : [],
-    posterUrl: buildTmdbImage(data.poster_path, 'w500'),
-    backdropCardUrl: buildTmdbImage(backdropPath, 'w780'),
+    posterUrl: buildTmdbImage(data.poster_path, 'w780'),
+    backdropCardUrl: buildTmdbImage(backdropPath, 'w1280'),
     backdropHeroUrl: buildTmdbImage(backdropPath, 'original'),
   }
 }
@@ -347,8 +365,49 @@ async function fetchOmdbDetails(imdbId, apiKey) {
         ? data.Actors.split(',').map((a) => a.trim()).slice(0, 6)
         : [],
     posterUrl: poster,
-    backdropCardUrl: poster,
-    backdropHeroUrl: poster,
+    backdropCardUrl: `https://images.metahub.space/background/medium/${data.imdbID}/img`,
+    backdropHeroUrl: `https://images.metahub.space/background/large/${data.imdbID}/img`,
+  }
+}
+
+async function fetchCinemetaMeta(mediaType, imdbId) {
+  if (!imdbId || !/^tt\d+$/i.test(imdbId)) return null
+  const kind = mediaType === 'tv' ? 'series' : 'movie'
+  try {
+    const payload = await fetchJsonWithTimeout(
+      `${CINEMETA_BASE_URL}/${kind}/${encodeURIComponent(imdbId)}.json`,
+      6000
+    )
+    const meta = payload?.meta
+    if (!meta) return null
+
+    const runtimeStr = String(meta.runtime || '').trim()
+    const mins = parseInt(runtimeStr, 10)
+    const runtimeDisplay = !Number.isNaN(mins) && mins > 0 && kind === 'movie'
+      ? formatRuntime(mins)
+      : runtimeStr
+    const parsedRating = parseFloat(meta.imdbRating)
+    const yearMatch = String(meta.releaseInfo || meta.year || '').match(/\b(19\d\d|20[0-3]\d)\b/)
+
+    return {
+      imdbId,
+      title: meta.name || '',
+      releaseYear: yearMatch ? yearMatch[1] : '',
+      overview: meta.description || '',
+      runtimeDisplay,
+      genres: Array.isArray(meta.genres) ? meta.genres.slice(0, 4) : [],
+      cast: Array.isArray(meta.cast) ? meta.cast.slice(0, 6) : [],
+      tmdbRating: Number.isNaN(parsedRating) ? null : Number(parsedRating.toFixed(1)),
+      posterUrl: meta.poster
+        ? meta.poster.replace('/poster/small/', '/poster/large/')
+        : `https://images.metahub.space/poster/large/${imdbId}/img`,
+      backdropCardUrl: `https://images.metahub.space/background/medium/${imdbId}/img`,
+      backdropHeroUrl:
+        meta.background?.replace('/background/medium/', '/background/large/') ||
+        `https://images.metahub.space/background/large/${imdbId}/img`,
+    }
+  } catch {
+    return null
   }
 }
 
@@ -375,7 +434,12 @@ async function searchImdbPublic(query) {
     .slice(0, 8)
     .map((entry) => {
       const mediaType = entry.qid === 'movie' ? 'movie' : 'tv'
-      const hdPoster = entry.i.imageUrl
+      const rawPoster = entry.i.imageUrl
+      const w = Number(entry.i.width || 0)
+      const h = Number(entry.i.height || 0)
+      const isLandscape = w > 0 && h > 0 && w > h * 1.15
+      const hdPoster = upgradeArtworkUrl(rawPoster, isLandscape ? 'card' : 'poster')
+      const heroPoster = upgradeArtworkUrl(rawPoster, 'hero')
       const cast = entry.s ? entry.s.split(',').map((s) => s.trim()).filter(Boolean) : []
       return {
         uid: `imdb-${mediaType}-${entry.id}`,
@@ -386,8 +450,9 @@ async function searchImdbPublic(query) {
         releaseYear: entry.y ? String(entry.y) : '',
         overview: cast.length ? `Starring ${cast.join(', ')}.` : '',
         cast,
-        posterUrl: hdPoster,
-        backdropCardUrl: hdPoster,
+        posterUrl: isLandscape ? null : hdPoster,
+        backdropCardUrl: isLandscape ? hdPoster : null,
+        backdropHeroUrl: isLandscape ? heroPoster : null,
         tmdbRating: null,
       }
     })
@@ -434,7 +499,11 @@ async function searchWikipediaMovies(query) {
     .map((page) => {
       const cleanTitle = page.title.replace(/\s*\([^)]*film\)$/i, '').trim()
       const yearMatch = (page.extract || '').match(/\b(19\d{2}|20\d{2})\b/)
-      const posterUrl = page.thumbnail?.source || page.original?.source || null
+      const imgMeta = page.original || page.thumbnail
+      const imgUrl = page.thumbnail?.source || page.original?.source || null
+      const w = Number(imgMeta?.width || 0)
+      const h = Number(imgMeta?.height || 0)
+      const isLandscape = w > 0 && h > 0 && w > h * 1.15
       return {
         uid: `wiki-movie-${page.pageid}`,
         source: 'wikipedia',
@@ -443,8 +512,9 @@ async function searchWikipediaMovies(query) {
         title: cleanTitle,
         releaseYear: yearMatch ? yearMatch[1] : '',
         overview: page.extract ? page.extract.split('\n')[0] : '',
-        posterUrl,
-        backdropCardUrl: posterUrl,
+        posterUrl: isLandscape ? null : imgUrl,
+        backdropCardUrl: isLandscape ? imgUrl : null,
+        backdropHeroUrl: isLandscape ? imgUrl : null,
         tmdbRating: null,
       }
     })
@@ -519,8 +589,8 @@ async function fetchTvMazeDetails(showId) {
       typeof data.rating?.average === 'number' ? Number(data.rating.average.toFixed(1)) : null,
     cast: [...new Set(castList)],
     posterUrl: posterImage,
-    backdropCardUrl: bgImage || posterImage,
-    backdropHeroUrl: bgImage || posterImage,
+    backdropCardUrl: bgImage || null,
+    backdropHeroUrl: bgImage || null,
   }
 }
 
@@ -577,7 +647,7 @@ async function searchAniList(query) {
       const mediaType = entry.format === 'MOVIE' ? 'movie' : 'tv'
       const title = entry.title?.english || entry.title?.romaji || 'Untitled'
       const posterUrl = entry.coverImage?.extraLarge || entry.coverImage?.large || null
-      const backdropUrl = entry.bannerImage || posterUrl
+      const backdropUrl = entry.bannerImage || null
       const cleanDesc = stripHtml(entry.description).replace(/\(Source:[^)]+\)\s*$/i, '').trim()
 
       let runtimeDisplay = ''
@@ -624,19 +694,17 @@ async function searchAniList(query) {
 }
 
 async function searchZeroKey(query) {
-  const [imdbRes, tvRes, animeRes] = await Promise.allSettled([
+  const [imdbRes, tvRes] = await Promise.allSettled([
     searchImdbPublic(query),
     searchTvMaze(query),
-    searchAniList(query),
   ])
   let movies =
     imdbRes.status === 'fulfilled'
       ? imdbRes.value.filter((item) => item.mediaType === 'movie')
       : []
   const shows = tvRes.status === 'fulfilled' ? tvRes.value : []
-  const anime = animeRes.status === 'fulfilled' ? animeRes.value.slice(0, 3) : []
 
-  if (movies.length === 0) {
+  if (movies.length === 0 && shows.length === 0) {
     try {
       movies = await searchWikipediaMovies(query)
     } catch {
@@ -645,19 +713,24 @@ async function searchZeroKey(query) {
   }
 
   const combined = []
-  const maxLen = Math.max(movies.length, shows.length, anime.length)
+  const maxLen = Math.max(movies.length, shows.length)
   for (let i = 0; i < maxLen; i += 1) {
     if (movies[i]) combined.push(movies[i])
     if (shows[i]) combined.push(shows[i])
-    if (anime[i]) combined.push(anime[i])
   }
   return combined
 }
 
 export async function searchTitles(query, settings, scope = 'all') {
   if (scope === 'anime') {
-    const results = await searchAniList(query)
-    return { provider: 'anilist', results }
+    try {
+      const results = await searchAniList(query)
+      if (results.length > 0) return { provider: 'anilist', results }
+    } catch {
+      // Fall through to IMDb/TVMaze zero-key lookup if AniList throttles or blocks CORS
+    }
+    const fallbackResults = await searchZeroKey(query)
+    return { provider: 'public', results: fallbackResults, fallbackUsed: true }
   }
 
   const { tmdbApiKey, omdbApiKey, providerMode } = resolveApiKeys(settings)
@@ -704,10 +777,26 @@ export async function searchTitles(query, settings, scope = 'all') {
 export async function fetchTitleDetails(previewItem, settings) {
   const { tmdbApiKey, omdbApiKey } = resolveApiKeys(settings)
   if (previewItem.source === 'anilist') {
+    let backdropCardUrl = previewItem.backdropCardUrl || null
+    let backdropHeroUrl = previewItem.backdropHeroUrl || null
+    let imdbExternalId = null
+
+    if (!backdropCardUrl || !backdropHeroUrl) {
+      const imdbHits = await searchImdbPublic(previewItem.title).catch(() => [])
+      const imdbMatch = imdbHits.find((x) => /^tt\d+$/i.test(String(x.externalId || '')))
+      if (imdbMatch) {
+        imdbExternalId = imdbMatch.externalId
+        backdropCardUrl =
+          backdropCardUrl || `https://images.metahub.space/background/medium/${imdbExternalId}/img`
+        backdropHeroUrl =
+          backdropHeroUrl || `https://images.metahub.space/background/large/${imdbExternalId}/img`
+      }
+    }
+
     return {
       id: previewItem.uid,
       source: 'anilist',
-      externalId: previewItem.externalId,
+      externalId: imdbExternalId || previewItem.externalId,
       mediaType: previewItem.mediaType || 'tv',
       originalLanguage: previewItem.originalLanguage || 'ja',
       title: previewItem.title,
@@ -719,8 +808,8 @@ export async function fetchTitleDetails(previewItem, settings) {
       tmdbRating: previewItem.tmdbRating ?? null,
       cast: Array.isArray(previewItem.cast) ? previewItem.cast : [],
       posterUrl: previewItem.posterUrl,
-      backdropCardUrl: previewItem.backdropCardUrl || previewItem.posterUrl,
-      backdropHeroUrl: previewItem.backdropHeroUrl || previewItem.posterUrl,
+      backdropCardUrl,
+      backdropHeroUrl,
     }
   }
   if (previewItem.source === 'omdb') {
@@ -733,27 +822,49 @@ export async function fetchTitleDetails(previewItem, settings) {
     return fetchTvMazeDetails(previewItem.externalId)
   }
   if (previewItem.source === 'imdb-public') {
-    const wiki = await fetchWikipediaSummary(previewItem.title, previewItem.releaseYear).catch(
-      () => ({ summary: '', wikidataId: '' })
-    )
-    const wd = await fetchWikidataEntityMetadata(wiki.wikidataId, previewItem.externalId)
+    const imdbId = /^tt\d+$/i.test(String(previewItem.externalId || ''))
+      ? previewItem.externalId
+      : ''
+    const [wikiRes, cinemetaRes] = await Promise.allSettled([
+      fetchWikipediaSummary(previewItem.title, previewItem.releaseYear),
+      imdbId ? fetchCinemetaMeta(previewItem.mediaType, imdbId) : Promise.resolve(null),
+    ])
+    const wiki =
+      wikiRes.status === 'fulfilled' ? wikiRes.value : { summary: '', wikidataId: '' }
+    const cinemeta = cinemetaRes.status === 'fulfilled' ? cinemetaRes.value : null
+    const wd = await fetchWikidataEntityMetadata(wiki.wikidataId, imdbId || previewItem.externalId)
+
     return {
       id: previewItem.uid,
       source: 'imdb-public',
-      externalId: previewItem.externalId,
+      externalId: imdbId || previewItem.externalId,
       mediaType: previewItem.mediaType || 'movie',
       originalLanguage: wd.originalLanguage || previewItem.originalLanguage || '',
-      title: previewItem.title,
-      releaseYear: previewItem.releaseYear || '',
+      title: cinemeta?.title || previewItem.title,
+      releaseYear: previewItem.releaseYear || cinemeta?.releaseYear || '',
       certification: wd.certification || '',
-      runtimeDisplay: wd.runtimeDisplay || '',
-      genres: wd.genres || [],
-      overview: wiki.summary || previewItem.overview || 'No synopsis available.',
-      tmdbRating: null,
-      cast: Array.isArray(previewItem.cast) ? previewItem.cast : [],
-      posterUrl: previewItem.posterUrl,
-      backdropCardUrl: previewItem.posterUrl,
-      backdropHeroUrl: previewItem.posterUrl,
+      runtimeDisplay: wd.runtimeDisplay || cinemeta?.runtimeDisplay || '',
+      genres:
+        wd.genres?.length > 0 ? wd.genres : cinemeta?.genres?.length ? cinemeta.genres : [],
+      overview:
+        wiki.summary ||
+        cinemeta?.overview ||
+        previewItem.overview ||
+        'No synopsis available.',
+      tmdbRating: cinemeta?.tmdbRating ?? null,
+      cast:
+        Array.isArray(previewItem.cast) && previewItem.cast.length > 0
+          ? previewItem.cast
+          : cinemeta?.cast || [],
+      posterUrl: previewItem.posterUrl || cinemeta?.posterUrl || null,
+      backdropCardUrl:
+        previewItem.backdropCardUrl ||
+        cinemeta?.backdropCardUrl ||
+        (imdbId ? `https://images.metahub.space/background/medium/${imdbId}/img` : null),
+      backdropHeroUrl:
+        previewItem.backdropHeroUrl ||
+        cinemeta?.backdropHeroUrl ||
+        (imdbId ? `https://images.metahub.space/background/large/${imdbId}/img` : null),
     }
   }
   return {
@@ -771,14 +882,16 @@ export async function fetchTitleDetails(previewItem, settings) {
     tmdbRating: null,
     cast: [],
     posterUrl: previewItem.posterUrl,
-    backdropCardUrl: previewItem.posterUrl,
-    backdropHeroUrl: previewItem.posterUrl,
+    backdropCardUrl: previewItem.backdropCardUrl || null,
+    backdropHeroUrl: previewItem.backdropHeroUrl || null,
   }
 }
 
-export async function enrichTitleMetadata(draft, settings) {
-  const title = String(draft?.title || '').trim()
-  if (!title) return draft
+export async function enrichTitleMetadata(draft, settings, options = {}) {
+  const searchTitle = String(draft?.title || '').trim()
+  if (!searchTitle) return draft
+
+  const force = Boolean(options?.force)
 
   const scope =
     draft.source === 'anilist' ||
@@ -786,55 +899,185 @@ export async function enrichTitleMetadata(draft, settings) {
       ? 'anime'
       : 'all'
 
+  const artOnly =
+    !force &&
+    Boolean(
+      draft.certification &&
+        draft.runtimeDisplay &&
+        draft.originalLanguage &&
+        draft.overview &&
+        draft.overview !== 'Personal archive entry.' &&
+        !isCrossMediaCorruptedUrl(draft.posterUrl, 'cinema')
+    )
+
   try {
-    const searchRes = await searchTitles(title, settings, scope)
-    const candidates = Array.isArray(searchRes?.results) ? searchRes.results : []
-    if (candidates.length === 0) return draft
+    const cacheKey = `${artOnly ? 'art' : 'full'}:${scope}:${draft.mediaType || 'any'}:${searchTitle.toLowerCase()}`
+    let lookupPromise = !force ? enrichLookupCache.get(cacheKey) : null
 
-    const targetTitle = title.toLowerCase()
-    const targetYear = String(draft.releaseYear || '').trim()
+    if (!lookupPromise) {
+      lookupPromise = (async () => {
+        const searchRes = await searchTitles(searchTitle, settings, scope)
+        const candidates = Array.isArray(searchRes?.results) ? searchRes.results : []
+        if (candidates.length === 0) return null
 
-    const bestMatch =
-      candidates.find(
-        (c) =>
-          c.title.toLowerCase() === targetTitle &&
-          (!targetYear || c.releaseYear === targetYear) &&
-          c.posterUrl
-      ) ||
-      candidates.find((c) => c.title.toLowerCase() === targetTitle && c.posterUrl) ||
-      candidates.find((c) => c.mediaType === draft.mediaType && c.posterUrl) ||
-      candidates.find((c) => c.posterUrl) ||
-      candidates[0]
+        const targetTitle = searchTitle.toLowerCase()
+        const targetYear = String(draft.releaseYear || '').trim()
 
-    const details = await fetchTitleDetails(bestMatch, settings)
+        const bestMatch =
+          candidates.find(
+            (c) =>
+              c.mediaType === draft.mediaType &&
+              c.title.toLowerCase() === targetTitle &&
+              (!targetYear || c.releaseYear === targetYear) &&
+              (c.posterUrl || c.backdropCardUrl)
+          ) ||
+          candidates.find(
+            (c) =>
+              c.mediaType === draft.mediaType &&
+              c.title.toLowerCase() === targetTitle &&
+              (c.posterUrl || c.backdropCardUrl)
+          ) ||
+          candidates.find(
+            (c) =>
+              c.title.toLowerCase() === targetTitle &&
+              (!targetYear || c.releaseYear === targetYear) &&
+              (c.posterUrl || c.backdropCardUrl)
+          ) ||
+          candidates.find(
+            (c) => c.title.toLowerCase() === targetTitle && (c.posterUrl || c.backdropCardUrl)
+          ) ||
+          candidates.find(
+            (c) => c.mediaType === draft.mediaType && (c.posterUrl || c.backdropCardUrl)
+          ) ||
+          candidates.find((c) => c.posterUrl || c.backdropCardUrl) ||
+          candidates[0]
+
+        if (artOnly && bestMatch.source === 'imdb-public' && /^tt\d+$/i.test(String(bestMatch.externalId || ''))) {
+          const imdbId = bestMatch.externalId
+          return {
+            details: {
+              ...bestMatch,
+              backdropCardUrl:
+                bestMatch.backdropCardUrl || `https://images.metahub.space/background/medium/${imdbId}/img`,
+              backdropHeroUrl:
+                bestMatch.backdropHeroUrl || `https://images.metahub.space/background/large/${imdbId}/img`,
+            },
+            cinemetaFallback: null,
+            resolvedImdbId: imdbId,
+          }
+        }
+
+        const details = await fetchTitleDetails(bestMatch, settings)
+        const resolvedImdbId = extractImdbId({ externalId: details.externalId })
+        const cinemetaFallback =
+          resolvedImdbId && (!details.backdropHeroUrl || isLikelyPortraitUrl(details.backdropHeroUrl))
+            ? await fetchCinemetaMeta(details.mediaType || draft.mediaType, resolvedImdbId)
+            : null
+        return { details, cinemetaFallback, resolvedImdbId }
+      })().catch(() => null)
+      enrichLookupCache.set(cacheKey, lookupPromise)
+    }
+
+    const resolvedBundle = await lookupPromise
+    if (!resolvedBundle) {
+      enrichLookupCache.delete(cacheKey)
+      return draft
+    }
+
+    const { details, resolvedImdbId: detailImdbId } = resolvedBundle
+    const resolvedImdbId = detailImdbId || extractImdbId(draft)
+    const cinemetaFallback = resolvedBundle.cinemetaFallback
+
+    const hadCorruptedArt =
+      isCrossMediaCorruptedUrl(draft.posterUrl, 'cinema') ||
+      isCrossMediaCorruptedUrl(draft.backdropCardUrl, 'cinema') ||
+      isCrossMediaCorruptedUrl(draft.backdropHeroUrl, 'cinema')
+
+    const posterCorrupt = force || isCrossMediaCorruptedUrl(draft.posterUrl, 'cinema')
+    const cardNeedsLandscape =
+      force ||
+      isCrossMediaCorruptedUrl(draft.backdropCardUrl, 'cinema') ||
+      !draft.backdropCardUrl ||
+      draft.backdropCardUrl === draft.posterUrl ||
+      isLikelyPortraitUrl(draft.backdropCardUrl)
+    const heroNeedsLandscape =
+      force ||
+      isCrossMediaCorruptedUrl(draft.backdropHeroUrl, 'cinema') ||
+      !draft.backdropHeroUrl ||
+      draft.backdropHeroUrl === draft.posterUrl ||
+      isLikelyPortraitUrl(draft.backdropHeroUrl)
+
+    const cleanDraftPoster = posterCorrupt ? null : upgradeArtworkUrl(draft.posterUrl, 'poster')
+    const cleanDraftCard = cardNeedsLandscape ? null : upgradeArtworkUrl(draft.backdropCardUrl, 'card')
+    const cleanDraftHero = heroNeedsLandscape ? null : upgradeArtworkUrl(draft.backdropHeroUrl, 'hero')
+
+    const detailCard =
+      (details.backdropCardUrl && !isLikelyPortraitUrl(details.backdropCardUrl)
+        ? upgradeArtworkUrl(details.backdropCardUrl, 'card')
+        : null) ||
+      cinemetaFallback?.backdropCardUrl ||
+      (resolvedImdbId ? `https://images.metahub.space/background/medium/${resolvedImdbId}/img` : null)
+
+    const detailHero =
+      (details.backdropHeroUrl && !isLikelyPortraitUrl(details.backdropHeroUrl)
+        ? upgradeArtworkUrl(details.backdropHeroUrl, 'hero')
+        : null) ||
+      cinemetaFallback?.backdropHeroUrl ||
+      (resolvedImdbId ? `https://images.metahub.space/background/large/${resolvedImdbId}/img` : null)
+
+    const nextPoster =
+      cleanDraftPoster ||
+      upgradeArtworkUrl(details.posterUrl, 'poster') ||
+      cinemetaFallback?.posterUrl ||
+      upgradeArtworkUrl(details.backdropCardUrl, 'poster') ||
+      null
+    const nextCard = cleanDraftCard || detailCard || (!cardNeedsLandscape ? draft.backdropCardUrl : null)
+    const nextHero = cleanDraftHero || detailHero || (!heroNeedsLandscape ? draft.backdropHeroUrl : null)
 
     return {
       ...draft,
-      externalId: draft.externalId || details.externalId,
-      originalLanguage: draft.originalLanguage || details.originalLanguage || '',
-      releaseYear: draft.releaseYear || details.releaseYear || '',
-      certification: draft.certification || details.certification || '',
-      runtimeDisplay: draft.runtimeDisplay || details.runtimeDisplay || '',
+      source: hadCorruptedArt || force ? details.source || draft.source : draft.source,
+      externalId:
+        hadCorruptedArt || force
+          ? details.externalId || resolvedImdbId || draft.externalId
+          : draft.externalId || details.externalId || resolvedImdbId,
+      originalLanguage:
+        (force ? details.originalLanguage : draft.originalLanguage) || details.originalLanguage || '',
+      releaseYear:
+        (force ? details.releaseYear : draft.releaseYear) ||
+        details.releaseYear ||
+        cinemetaFallback?.releaseYear ||
+        '',
+      certification: (force ? details.certification : draft.certification) || details.certification || '',
+      runtimeDisplay:
+        (force ? details.runtimeDisplay : draft.runtimeDisplay) ||
+        details.runtimeDisplay ||
+        cinemetaFallback?.runtimeDisplay ||
+        '',
       genres:
-        Array.isArray(draft.genres) && draft.genres.length > 0 && draft.source !== 'manual'
+        !force && !hadCorruptedArt && Array.isArray(draft.genres) && draft.genres.length > 0 && draft.source !== 'manual'
           ? draft.genres
           : details.genres?.length
             ? details.genres
-            : draft.genres || [],
+            : cinemetaFallback?.genres?.length
+              ? cinemetaFallback.genres
+              : draft.genres || [],
       cast:
-        Array.isArray(draft.cast) && draft.cast.length > 0
+        !force && Array.isArray(draft.cast) && draft.cast.length > 0
           ? draft.cast
-          : details.cast || [],
+          : details.cast?.length
+            ? details.cast
+            : cinemetaFallback?.cast || [],
       overview:
-        draft.overview && draft.overview !== 'Personal archive entry.'
+        !force && !hadCorruptedArt && draft.overview && draft.overview !== 'Personal archive entry.'
           ? draft.overview
-          : details.overview || draft.overview || '',
-      tmdbRating: draft.tmdbRating ?? details.tmdbRating ?? null,
-      posterUrl: draft.posterUrl || details.posterUrl || details.backdropCardUrl || null,
-      backdropCardUrl:
-        draft.backdropCardUrl || details.backdropCardUrl || details.posterUrl || draft.posterUrl || null,
-      backdropHeroUrl:
-        draft.backdropHeroUrl || details.backdropHeroUrl || details.posterUrl || draft.posterUrl || null,
+          : details.overview || cinemetaFallback?.overview || draft.overview || '',
+      tmdbRating: force
+        ? details.tmdbRating ?? cinemetaFallback?.tmdbRating ?? draft.tmdbRating
+        : draft.tmdbRating ?? details.tmdbRating ?? cinemetaFallback?.tmdbRating ?? null,
+      posterUrl: nextPoster,
+      backdropCardUrl: nextCard,
+      backdropHeroUrl: nextHero,
     }
   } catch {
     return draft

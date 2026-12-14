@@ -199,15 +199,3 @@ export async function triggerNativeShare(item, cardFile = null) {
     return { method: 'fallback', url: shareUrl }
   }
 }
-
-export async function shareItemRecommendation(item) {
-  const nativeResult = await triggerNativeShare(item)
-  if (nativeResult.method === 'native' || nativeResult.method === 'cancelled') {
-    return nativeResult
-  }
-
-  return {
-    method: 'fallback',
-    url: nativeResult.url || buildShareUrl(item),
-  }
-}

@@ -77,11 +77,6 @@ export function getIndustryForLanguage(code) {
   return CINEMA_LANGUAGES[normalized]?.industry || ''
 }
 
-export function getLanguageLabel(code) {
-  const normalized = normalizeLanguageCode(code)
-  return CINEMA_LANGUAGES[normalized]?.language || ''
-}
-
 export function isIndustryCategory(categoryName) {
   return INDUSTRY_SET.has(categoryName)
 }

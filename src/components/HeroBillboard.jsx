@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { ChevronLeft, ChevronRight, Info, PenLine, Shuffle } from 'lucide-react'
 import { useIsMobile } from '../hooks/useIsMobile'
+import { buildOrderedArtworkSources } from '../utils/mediaAspect'
 import { getRatingTier } from '../utils/ratings'
 import { CinemaImage } from './CinemaImage'
 
@@ -19,12 +20,24 @@ export function HeroBillboard({
   if (!item) return null
 
   const tier = getRatingTier(item.ratingTier)
-  const hasDistinctHeroBackdrop = Boolean(
-    item.backdropHeroUrl && item.posterUrl && item.backdropHeroUrl !== item.posterUrl
+  const mediaSection = item.mediaType === 'game' ? 'games' : 'cinema'
+
+  const desktopSources = buildOrderedArtworkSources(
+    [item.backdropHeroUrl, item.backdropCardUrl, item.posterUrl],
+    'hero',
+    mediaSection,
+    item
   )
-  const heroSrc = isMobile
-    ? item.posterUrl || item.backdropHeroUrl || item.backdropCardUrl
-    : item.backdropHeroUrl || item.backdropCardUrl || item.posterUrl
+  const mobileSources = buildOrderedArtworkSources(
+    [item.posterUrl, item.backdropHeroUrl, item.backdropCardUrl],
+    'poster',
+    mediaSection,
+    item
+  )
+
+  const activeSources = isMobile ? mobileSources : desktopSources
+  const primarySrc = activeSources[0] || null
+  const fallbackSources = activeSources.slice(1)
 
   const typeLabel =
     item.mediaType === 'game' ? 'Game' : item.mediaType === 'tv' ? 'Series' : 'Film'
@@ -54,15 +67,13 @@ export function HeroBillboard({
           className="absolute inset-0"
         >
           <CinemaImage
-            src={heroSrc}
-            fallbackSrc={item.posterUrl}
+            src={primarySrc}
+            fallbackSrc={fallbackSources}
             alt={item.title}
+            priority
+            expectedOrientation={isMobile ? 'portrait' : 'landscape'}
             className="h-full w-full"
-            imgClassName={
-              isMobile || hasDistinctHeroBackdrop
-                ? 'object-cover object-center'
-                : 'object-cover object-[50%_22%]'
-            }
+            imgClassName="object-cover object-center"
           />
           <div className="absolute inset-0 bg-[#000000]/30" aria-hidden="true" />
         </motion.div>

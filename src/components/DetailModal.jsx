@@ -4,17 +4,19 @@ import {
   Bookmark,
   Check,
   ChevronDown,
+  Coffee,
   Heart,
   PenLine,
   Pin,
   PinOff,
   Plus,
+  RefreshCw,
   Share2,
   Trash2,
   X,
 } from 'lucide-react'
 import { deriveItemCategories } from '../utils/categorizer'
-import { getComfortLabel } from '../utils/ratings'
+import { buildOrderedArtworkSources } from '../utils/mediaAspect'
 import { CinemaImage } from './CinemaImage'
 import { VerdictSelector } from './VerdictSelector'
 
@@ -28,8 +30,10 @@ export function DetailModal({
   onRemove,
   onPinToHero,
   onShare,
+  onRefreshMetadata,
 }) {
   const [editing, setEditing] = useState(initialEditMode)
+  const [refreshingMeta, setRefreshingMeta] = useState(false)
   const [copiedShare, setCopiedShare] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -43,8 +47,12 @@ export function DetailModal({
     item.backdropHeroUrl || item.backdropCardUrl || ''
   )
 
-  const hasDistinctBackdrop = Boolean(
-    item.backdropHeroUrl && item.posterUrl && item.backdropHeroUrl !== item.posterUrl
+  const mediaSection = item.mediaType === 'game' ? 'games' : 'cinema'
+  const bannerSources = buildOrderedArtworkSources(
+    [item.backdropHeroUrl, item.backdropCardUrl, item.posterUrl],
+    'hero',
+    mediaSection,
+    item
   )
 
   useEffect(() => {
@@ -82,25 +90,34 @@ export function DetailModal({
         ? [...tags, pendingTag]
         : tags
 
-    const nextPoster = posterUrlInput.trim() || item.posterUrl || null
-    const nextBackdrop = backdropUrlInput.trim() || nextPoster || null
+    const initialPoster = item.posterUrl || ''
+    const initialBackdrop = item.backdropHeroUrl || item.backdropCardUrl || ''
+    const nextPosterInput = posterUrlInput.trim()
+    const nextBackdropInput = backdropUrlInput.trim()
 
-    onUpdate(item.id, {
+    const patch = {
       memoryNote: memoryNote.trim(),
       certification: certification.trim().toUpperCase(),
       customTags: finalTags,
       dateWatched,
-      posterUrl: nextPoster,
-      backdropCardUrl: nextBackdrop,
-      backdropHeroUrl: nextBackdrop,
-    })
+    }
+
+    if (nextPosterInput !== initialPoster) {
+      patch.posterUrl = nextPosterInput || item.posterUrl || null
+    }
+    if (nextBackdropInput !== initialBackdrop) {
+      const nextBackdrop = nextBackdropInput || null
+      patch.backdropCardUrl = nextBackdrop
+      patch.backdropHeroUrl = nextBackdrop
+    }
+
+    onUpdate(item.id, patch)
     setTagInput('')
     setEditing(false)
     setShowAdvanced(false)
   }
 
   const isGame = item.mediaType === 'game'
-  const comfortLabel = getComfortLabel(item.mediaType)
   const metaLine = [
     isGame ? 'Game' : item.mediaType === 'tv' ? 'Series' : 'Film',
     item.releaseYear,
@@ -136,13 +153,13 @@ export function DetailModal({
       >
         <div className="relative h-56 w-full border-b border-[#1A1A1A] sm:h-72">
           <CinemaImage
-            src={item.backdropHeroUrl || item.backdropCardUrl || item.posterUrl}
-            fallbackSrc={item.posterUrl}
+            src={bannerSources[0] || null}
+            fallbackSrc={bannerSources.slice(1)}
             alt={item.title}
+            priority
+            expectedOrientation="landscape"
             className="h-full w-full"
-            imgClassName={
-              hasDistinctBackdrop ? 'object-cover object-center' : 'object-cover object-[50%_22%]'
-            }
+            imgClassName="object-cover object-center"
           />
           <div className="absolute inset-0 bg-[#000000]/55" aria-hidden="true" />
 
@@ -203,14 +220,30 @@ export function DetailModal({
 
               <button
                 type="button"
+                onClick={() => onUpdate(item.id, { isComfort: !item.isComfort })}
+                aria-label={item.isComfort ? 'Remove from Comfort Space' : 'Add to Comfort Space'}
+                aria-pressed={Boolean(item.isComfort)}
+                className={`flex h-8 w-8 items-center justify-center border transition-colors duration-150 sm:h-9 sm:w-9 ${
+                  item.isComfort
+                    ? 'border-amber-500 bg-[#000000] text-amber-300'
+                    : 'border-[#2A2A2A] bg-[#000000] text-[#888888] hover:border-[#FF2A2A] hover:text-white'
+                }`}
+                title={item.isComfort ? 'Remove from Comfort Space' : 'Add to Comfort Space'}
+              >
+                <Coffee className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
                 onClick={() => onUpdate(item.id, { isFavorite: !item.isFavorite })}
-                aria-label={comfortLabel}
+                aria-label={item.isFavorite ? 'Remove from Hall of Fame' : 'Feature in Hall of Fame'}
+                aria-pressed={Boolean(item.isFavorite)}
                 className={`flex h-8 w-8 items-center justify-center border transition-colors duration-150 sm:h-9 sm:w-9 ${
                   item.isFavorite
                     ? 'border-rose-500 bg-[#000000] text-rose-400'
                     : 'border-[#2A2A2A] bg-[#000000] text-[#888888] hover:border-[#FF2A2A] hover:text-white'
                 }`}
-                title={comfortLabel}
+                title={item.isFavorite ? 'Remove from Hall of Fame' : 'Feature in Hall of Fame'}
               >
                 <Heart
                   className={`h-4 w-4 ${item.isFavorite ? 'fill-rose-500 text-rose-500' : ''}`}
@@ -231,32 +264,59 @@ export function DetailModal({
               layoutId={`detail-verdict-${item.id}`}
             />
 
-            <button
-              type="button"
-              aria-pressed={Boolean(item.isFavorite)}
-              onClick={() => onUpdate(item.id, { isFavorite: !item.isFavorite })}
-              className={`mt-3 flex w-full items-center justify-between border px-3.5 py-2.5 text-xs font-semibold transition-colors ${
-                item.isFavorite
-                  ? 'border-[#FF2A2A] bg-[#140505] text-white'
-                  : 'border-[#1A1A1A] bg-[#000000] text-[#CCCCCC] hover:border-[#FF2A2A] hover:text-white'
-              }`}
-            >
-              <span className="inline-flex items-center gap-2">
-                <Heart
-                  className={`h-4 w-4 ${
-                    item.isFavorite ? 'fill-[#FF2A2A] text-[#FF2A2A]' : 'text-[#888888]'
-                  }`}
-                />
-                <span>{comfortLabel}</span>
-              </span>
-              <span
-                className={`font-mono text-[10px] tracking-wider uppercase ${
-                  item.isFavorite ? 'text-[#FF2A2A]' : 'text-[#666666]'
+            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                aria-pressed={Boolean(item.isComfort)}
+                onClick={() => onUpdate(item.id, { isComfort: !item.isComfort })}
+                className={`flex items-center justify-between border px-3.5 py-2.5 text-xs font-semibold transition-colors ${
+                  item.isComfort
+                    ? 'border-amber-500 bg-[#140D02] text-amber-200'
+                    : 'border-[#1A1A1A] bg-[#000000] text-[#CCCCCC] hover:border-[#FF2A2A] hover:text-white'
                 }`}
               >
-                {item.isFavorite ? "Editor's Pick" : 'Special Recognition'}
-              </span>
-            </button>
+                <span className="inline-flex items-center gap-2">
+                  <Coffee
+                    className={`h-4 w-4 ${item.isComfort ? 'text-amber-300' : 'text-[#888888]'}`}
+                  />
+                  <span>Comfort Space</span>
+                </span>
+                <span
+                  className={`font-mono text-[10px] tracking-wider uppercase ${
+                    item.isComfort ? 'text-amber-300' : 'text-[#666666]'
+                  }`}
+                >
+                  {item.isComfort ? 'Pinned' : 'Add'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={Boolean(item.isFavorite)}
+                onClick={() => onUpdate(item.id, { isFavorite: !item.isFavorite })}
+                className={`flex items-center justify-between border px-3.5 py-2.5 text-xs font-semibold transition-colors ${
+                  item.isFavorite
+                    ? 'border-[#FF2A2A] bg-[#140505] text-white'
+                    : 'border-[#1A1A1A] bg-[#000000] text-[#CCCCCC] hover:border-[#FF2A2A] hover:text-white'
+                }`}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Heart
+                    className={`h-4 w-4 ${
+                      item.isFavorite ? 'fill-[#FF2A2A] text-[#FF2A2A]' : 'text-[#888888]'
+                    }`}
+                  />
+                  <span>Hall of Fame</span>
+                </span>
+                <span
+                  className={`font-mono text-[10px] tracking-wider uppercase ${
+                    item.isFavorite ? 'text-[#FF2A2A]' : 'text-[#666666]'
+                  }`}
+                >
+                  {item.isFavorite ? 'Featured' : 'Feature'}
+                </span>
+              </button>
+            </div>
           </div>
 
           <p className="text-sm leading-relaxed text-[#E0E0E0] sm:text-[15px]">
@@ -532,6 +592,25 @@ export function DetailModal({
                 <span>
                   {isGame ? 'Played' : 'Watched'} {item.dateWatched}
                 </span>
+              )}
+              {!editing && onRefreshMetadata && (
+                <button
+                  type="button"
+                  disabled={refreshingMeta}
+                  onClick={async () => {
+                    setRefreshingMeta(true)
+                    try {
+                      await onRefreshMetadata(item)
+                    } finally {
+                      setRefreshingMeta(false)
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 text-[#888888] transition-colors hover:text-white disabled:opacity-50"
+                  title="Re-fetch posters & metadata for this title"
+                >
+                  <RefreshCw className={`h-3 w-3 ${refreshingMeta ? 'animate-spin text-[#FF2A2A]' : ''}`} />
+                  <span>{refreshingMeta ? 'Refreshing…' : 'Refresh Art & Metadata'}</span>
+                </button>
               )}
               {!editing &&
                 (!confirmDelete ? (

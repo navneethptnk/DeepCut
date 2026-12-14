@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Loader2, SearchX } from 'lucide-react'
+import { ArrowRight, Loader2, SearchX } from 'lucide-react'
 import { AddTitleModal } from './components/AddTitleModal'
 import { ArchiveCard } from './components/ArchiveCard'
+import { ArchiveSpaceView } from './components/ArchiveSpaceView'
 import { AuthScreen } from './components/AuthScreen'
 import { BucketListSection } from './components/BucketListSection'
 import { CarouselRow } from './components/CarouselRow'
@@ -20,14 +21,17 @@ import { SharedRecommendationModal } from './components/SharedRecommendationModa
 import { TouchActionSheet } from './components/TouchActionSheet'
 import {
   clearVault,
+  DEFAULT_LANDING_SHELVES,
   deleteVaultItem,
   exportFullBackupPayload,
-  fetchAllUserVaults,
+  fetchInitialUserVaults,
+  fetchRemainingUserVaults,
   fetchUserSettings,
   hasCompletedOnboarding,
   hasSeenRapidBackfillKickstart,
   markRapidBackfillKickstartSeen,
   normalizeItem,
+  normalizeLandingShelves,
   parseBackupPayload,
   pinVaultHero,
   readLegacyLocalBackup,
@@ -38,8 +42,15 @@ import {
 import { enrichGameMetadata } from './services/gameApi'
 import { enrichTitleMetadata } from './services/mediaApi'
 import { isSupabaseConfigured, supabase } from './services/supabaseClient'
-import { deriveItemCategories } from './utils/categorizer'
-import { getComfortLabel, getRatingTier } from './utils/ratings'
+import {
+  buildCategoryGroups,
+  deriveItemCategories,
+  isAnyStudioCategory,
+  isFranchiseCategory,
+} from './utils/categorizer'
+import { isIndustryCategory } from './utils/languages'
+import { isCrossMediaCorruptedUrl, isLikelyPortraitUrl } from './utils/mediaAspect'
+import { getRatingTier } from './utils/ratings'
 import { decodeShareToken, readShareItemFromUrl } from './utils/shareLink'
 
 const EASE = [0.22, 1, 0.36, 1]
@@ -52,6 +63,7 @@ const EMPTY_SETTINGS = {
   providerMode: 'auto',
   bucketListHidden: false,
   preferredLanguages: [],
+  landingShelves: DEFAULT_LANDING_SHELVES,
 }
 
 function getInitialSection() {
@@ -133,7 +145,9 @@ export function App() {
   const [settings, setSettings] = useState(EMPTY_SETTINGS)
 
   const [activeTab, setActiveTab] = useState('all')
+  const [categoriesInitialFocus, setCategoriesInitialFocus] = useState(null)
   const [searchQuery, setSearchQuery] = useState('')
+  const [searchVisibleCount, setSearchVisibleCount] = useState(36)
   const [heroOverrideId, setHeroOverrideId] = useState(null)
 
   const [detailState, setDetailState] = useState(null)
@@ -148,8 +162,10 @@ export function App() {
   const [hideSharedForAuth, setHideSharedForAuth] = useState(false)
   const [shareSheetItem, setShareSheetItem] = useState(null)
   const [toast, setToast] = useState(null)
+  const [enrichTick, setEnrichTick] = useState(0)
 
   const attemptedEnrichRef = useRef(new Set())
+  const enrichInFlightRef = useRef(false)
   const hasPendingShareRef = useRef(Boolean(sharedItem))
   useEffect(() => {
     hasPendingShareRef.current = Boolean(sharedItem)
@@ -157,6 +173,18 @@ export function App() {
 
   const user = authSession?.user || null
   const userId = user?.id || null
+  const activeUserIdRef = useRef(userId)
+  const archiveRef = useRef(archive)
+  const gamesArchiveRef = useRef(gamesArchive)
+  useEffect(() => {
+    activeUserIdRef.current = userId
+  }, [userId])
+  useEffect(() => {
+    archiveRef.current = archive
+  }, [archive])
+  useEffect(() => {
+    gamesArchiveRef.current = gamesArchive
+  }, [gamesArchive])
   const isGames = section === 'games'
   const activeItems = isGames ? gamesArchive : archive
   const setActiveItems = isGames ? setGamesArchive : setArchive
@@ -177,7 +205,9 @@ export function App() {
     setGamesBucketList([])
     setSettings(EMPTY_SETTINGS)
     setActiveTab('all')
+    setCategoriesInitialFocus(null)
     setSearchQuery('')
+    setSearchVisibleCount(36)
     setHeroOverrideId(null)
     setDetailState(null)
     setTouchSheetItemId(null)
@@ -189,6 +219,8 @@ export function App() {
     setShareSheetItem(null)
     setSharedSaved(false)
     attemptedEnrichRef.current.clear()
+    enrichInFlightRef.current = false
+    setEnrichTick(0)
     setHydratedUserId(null)
   }, [])
 
@@ -236,7 +268,7 @@ export function App() {
 
     let cancelled = false
 
-    Promise.all([fetchAllUserVaults(userId), fetchUserSettings(userId)])
+    Promise.all([fetchInitialUserVaults(userId), fetchUserSettings(userId)])
       .then(([vaults, remoteSettings]) => {
         if (cancelled) return
         attemptedEnrichRef.current.clear()
@@ -273,6 +305,34 @@ export function App() {
           )
         } catch {
           // Ignore storage errors
+        }
+
+        const hasRemaining =
+          vaults.hasMore.archive ||
+          vaults.hasMore.gamesArchive ||
+          vaults.hasMore.bucketList ||
+          vaults.hasMore.gamesBucketList
+
+        if (hasRemaining) {
+          fetchRemainingUserVaults(userId, vaults.hasMore, vaults.initialPageSize)
+            .then((rest) => {
+              if (activeUserIdRef.current !== userId) return
+              if (rest.archive.length) {
+                setArchive((prev) => applyBatchToList(prev, rest.archive, 'movie', false))
+              }
+              if (rest.gamesArchive.length) {
+                setGamesArchive((prev) => applyBatchToList(prev, rest.gamesArchive, 'game', false))
+              }
+              if (rest.bucketList.length) {
+                setBucketList((prev) => applyBatchToList(prev, rest.bucketList, 'movie', false))
+              }
+              if (rest.gamesBucketList.length) {
+                setGamesBucketList((prev) =>
+                  applyBatchToList(prev, rest.gamesBucketList, 'game', false)
+                )
+              }
+            })
+            .catch(() => {})
         }
       })
       .catch(() => {
@@ -315,7 +375,9 @@ export function App() {
       window.history.pushState({}, '', targetPath)
       setSection(nextSection)
       setActiveTab('all')
+      setCategoriesInitialFocus(null)
       setSearchQuery('')
+      setSearchVisibleCount(36)
       setHeroOverrideId(null)
       setDetailState(null)
       setTouchSheetItemId(null)
@@ -325,36 +387,67 @@ export function App() {
   )
 
   useEffect(() => {
-    if (!userId || hydratedUserId !== userId) return
+    if (!userId || hydratedUserId !== userId || enrichInFlightRef.current) return
 
-    const missingMedia = activeItems.filter(
-      (item) =>
-        (!item.posterUrl ||
-          !item.certification ||
-          (!isGames && (!item.runtimeDisplay || !item.originalLanguage))) &&
-        !attemptedEnrichRef.current.has(item.id)
-    )
+    const corruptedFirst = []
+    const visiblePriority = []
+    const restMissing = []
+    for (const item of activeItems) {
+      if (attemptedEnrichRef.current.has(item.id)) continue
+      const hasCorruptedArt = [item.posterUrl, item.backdropCardUrl, item.backdropHeroUrl].some(
+        (url) => isCrossMediaCorruptedUrl(url, isGames ? 'games' : 'cinema')
+      )
+      const needsLandscapeBackdrop =
+        !isGames &&
+        (!item.backdropHeroUrl ||
+          !item.backdropCardUrl ||
+          item.backdropHeroUrl === item.posterUrl ||
+          item.backdropCardUrl === item.posterUrl ||
+          isLikelyPortraitUrl(item.backdropHeroUrl) ||
+          isLikelyPortraitUrl(item.backdropCardUrl))
+      const needsMetadata =
+        !item.posterUrl ||
+        !item.certification ||
+        (!isGames && (!item.runtimeDisplay || !item.originalLanguage))
+
+      if (hasCorruptedArt) {
+        corruptedFirst.push(item)
+      } else if (
+        (needsLandscapeBackdrop || needsMetadata) &&
+        (item.isPinnedHero || item.isComfort || item.isFavorite || item.ratingTier === 'perfect')
+      ) {
+        visiblePriority.push(item)
+      } else if (needsLandscapeBackdrop || needsMetadata) {
+        restMissing.push(item)
+      }
+    }
+    const missingMedia = [...corruptedFirst, ...visiblePriority, ...restMissing]
     if (missingMedia.length === 0) return
 
-    let cancelled = false
+    enrichInFlightRef.current = true
     const enricher = isGames ? enrichGameMetadata : enrichTitleMetadata
     const targetSection = section
+    const runUserId = userId
     const setter = isGames ? setGamesArchive : setArchive
+    const batch = missingMedia.slice(0, 50)
 
     ;(async () => {
-      const updates = await Promise.all(
-        missingMedia.map(async (item) => {
-          const enriched = await enricher(item, settings)
-          return { id: item.id, enriched }
-        })
-      )
-      if (cancelled) return
-      missingMedia.forEach((item) => attemptedEnrichRef.current.add(item.id))
+      try {
+        const updates = await Promise.all(
+          batch.map(async (item) => {
+            const enriched = await enricher(item, settings)
+            return { id: item.id, enriched }
+          })
+        )
+        if (activeUserIdRef.current !== runUserId) return
+        batch.forEach((item) => attemptedEnrichRef.current.add(item.id))
 
-      const changedEntries = []
-      setter((current) =>
-        current.map((entry) => {
-          const match = updates.find((u) => u.id === entry.id)?.enriched
+        const updatesById = new Map(updates.map((u) => [u.id, u.enriched]))
+        const toSync = []
+        const defaultMediaType = targetSection === 'games' ? 'game' : 'movie'
+
+        for (const entry of activeItems) {
+          const match = updatesById.get(entry.id)
           if (
             match &&
             (match.posterUrl !== entry.posterUrl ||
@@ -363,39 +456,41 @@ export function App() {
               match.certification !== entry.certification ||
               match.runtimeDisplay !== entry.runtimeDisplay ||
               match.originalLanguage !== entry.originalLanguage ||
+              match.overview !== entry.overview ||
+              match.source !== entry.source ||
               (entry.genres?.length === 0 && match.genres?.length > 0))
           ) {
-            const nextEntry = normalizeItem(
-              { ...entry, ...match },
-              targetSection === 'games' ? 'game' : 'movie'
-            )
-            changedEntries.push(nextEntry)
-            return nextEntry
+            toSync.push(normalizeItem({ ...entry, ...match }, defaultMediaType))
           }
-          return entry
-        })
-      )
+        }
 
-      if (changedEntries.length > 0) {
-        upsertVaultBatch(targetSection, 'archive', userId, changedEntries).catch(() => {})
+        if (toSync.length > 0) {
+          const syncedById = new Map(toSync.map((c) => [c.id, c]))
+          setter((current) => current.map((entry) => syncedById.get(entry.id) || entry))
+          await upsertVaultBatch(targetSection, 'archive', runUserId, toSync).catch(() => {})
+        }
+      } finally {
+        enrichInFlightRef.current = false
+        if (activeUserIdRef.current === runUserId && missingMedia.length > batch.length) {
+          setEnrichTick((n) => n + 1)
+        }
       }
     })()
-
-    return () => {
-      cancelled = true
-    }
-  }, [activeItems, isGames, section, settings, userId, hydratedUserId])
+  }, [activeItems, isGames, section, settings, userId, hydratedUserId, enrichTick])
 
   const existingIds = useMemo(() => new Set(activeItems.map((item) => item.id)), [activeItems])
 
   const isGamePick = (item) =>
-    item.isFavorite || item.ratingTier === 'perfect' || item.ratingTier === 'go_for_it'
+    item.isComfort ||
+    item.isFavorite ||
+    item.ratingTier === 'perfect' ||
+    item.ratingTier === 'go_for_it'
 
   const tabFiltered = useMemo(() => {
     if (!isGames) {
       if (activeTab === 'movie') return activeItems.filter((item) => item.mediaType === 'movie')
       if (activeTab === 'tv') return activeItems.filter((item) => item.mediaType === 'tv')
-      if (activeTab === 'suggestions') return activeItems.filter((item) => Boolean(item.isFavorite))
+      if (activeTab === 'suggestions') return activeItems.filter((item) => Boolean(item.isComfort))
     } else if (activeTab === 'suggestions') {
       return activeItems.filter(isGamePick)
     }
@@ -437,43 +532,110 @@ export function App() {
     return [...heroPool].sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0))[0]
   }, [heroPool, heroOverrideId])
 
-  const simpleRows = useMemo(() => {
-    if (tabFiltered.length === 0) return []
+  const availableSpotlightCategories = useMemo(() => {
+    if (activeItems.length === 0) return []
+    const groups = buildCategoryGroups(
+      activeItems,
+      isGames ? [] : settings.preferredLanguages,
+      'added'
+    )
+    return groups.map((group) => group.name)
+  }, [activeItems, isGames, settings.preferredLanguages])
 
-    const sortedPersonal = [...tabFiltered].sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0))
-    const rows = [
-      {
-        id: 'my-archive',
-        title: isGames
-          ? activeTab === 'suggestions'
-            ? 'Recommended Games'
-            : 'My Games'
-          : activeTab === 'movie'
-            ? 'My Movies'
-            : activeTab === 'tv'
-              ? 'My TV Shows'
-              : activeTab === 'suggestions'
-                ? 'My Comfort Space'
-                : 'My Archive',
-        items: sortedPersonal,
-      },
-    ]
+  const landingRows = useMemo(() => {
+    if (activeTab !== 'all' || activeItems.length === 0) return []
 
-    if (activeTab !== 'suggestions') {
-      const comfortOrPicks = sortedPersonal.filter((item) =>
-        isGames ? isGamePick(item) : Boolean(item.isFavorite)
-      )
-      if (comfortOrPicks.length > 0 && comfortOrPicks.length < sortedPersonal.length) {
-        rows.push({
-          id: 'my-suggestions',
-          title: isGames ? 'Recommended Games' : 'My Comfort Space',
-          items: comfortOrPicks,
-        })
-      }
+    const sortedAll = [...activeItems].sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0))
+    const configuredShelves = normalizeLandingShelves(settings.landingShelves)
+      .filter((shelf) => shelf.enabled)
+      .slice(0, 3)
+
+    const openCategories = (focus) => {
+      setCategoriesInitialFocus(focus)
+      setActiveTab('categories')
+      window.scrollTo({ top: 0, behavior: 'smooth' })
     }
 
-    return rows
-  }, [tabFiltered, activeTab, isGames])
+    return configuredShelves.map((shelf) => {
+      if (shelf.id === 'comfort') {
+        const comfortItems = sortedAll.filter((item) => Boolean(item.isComfort))
+        return {
+          id: 'comfort',
+          title: isGames ? 'Comfort & Replayables' : 'Comfort Space',
+          items: comfortItems,
+          maxItems: 15,
+          alwaysShowViewMore: comfortItems.length > 0,
+          emptyMessage:
+            'No comfort picks yet — mark any title from its card menu or Detail view to pin it here.',
+          onViewMore: () => openCategories({ quickFilter: 'comfort', allSort: 'recent' }),
+        }
+      }
+
+      if (shelf.id === 'hall_of_fame') {
+        const favorites = sortedAll.filter((item) => Boolean(item.isFavorite))
+        const hofItems =
+          shelf.mode === 'manual_favorites'
+            ? favorites
+            : [
+                ...favorites,
+                ...sortedAll.filter((item) => !item.isFavorite && item.ratingTier === 'perfect'),
+              ]
+        return {
+          id: 'hall_of_fame',
+          title: 'Hall of Fame',
+          items: hofItems,
+          maxItems: 15,
+          alwaysShowViewMore: hofItems.length > 0,
+          emptyMessage:
+            shelf.mode === 'manual_favorites'
+              ? 'No Hall of Fame picks yet — star any favorite title from its card menu or Detail view.'
+              : 'No Hall of Fame titles yet — mark favorites or rate titles Perfect to feature them here.',
+          onViewMore: () => openCategories({ quickFilter: 'hall_of_fame', allSort: 'recent' }),
+        }
+      }
+
+      if (shelf.spotlightCategory && availableSpotlightCategories.includes(shelf.spotlightCategory)) {
+        const categoryName = shelf.spotlightCategory
+        const preferredLangs = isGames ? [] : settings.preferredLanguages
+        const categoryItems = sortedAll.filter((item) =>
+          deriveItemCategories(item, preferredLangs).includes(categoryName)
+        )
+        const focusType = isIndustryCategory(categoryName)
+          ? 'industry'
+          : isAnyStudioCategory(categoryName)
+            ? 'studio'
+            : isFranchiseCategory(categoryName)
+              ? 'franchise'
+              : 'genre'
+
+        return {
+          id: `spotlight-${categoryName}`,
+          title: categoryName,
+          items: categoryItems,
+          maxItems: 15,
+          alwaysShowViewMore: categoryItems.length > 0,
+          emptyMessage: `No "${categoryName}" titles in your archive yet.`,
+          onViewMore: () => openCategories({ type: focusType, name: categoryName }),
+        }
+      }
+
+      return {
+        id: 'recent',
+        title: isGames ? 'Recently Played' : 'Recently Logged',
+        items: sortedAll,
+        maxItems: 15,
+        alwaysShowViewMore: sortedAll.length > 0,
+        onViewMore: () => openCategories({ quickFilter: 'all', allSort: 'recent' }),
+      }
+    })
+  }, [
+    activeItems,
+    activeTab,
+    availableSpotlightCategories,
+    isGames,
+    settings.landingShelves,
+    settings.preferredLanguages,
+  ])
 
   const handleOpenDetails = useCallback((item, editMode = false, targetSection = null) => {
     setDetailState({ id: item.id, editMode, section: targetSection })
@@ -515,12 +677,17 @@ export function App() {
     if (!target) return
     const updated = normalizeItem({ ...target, ...patch }, defaultMediaType)
     setter((prev) => applyUpsertToList(prev, updated, defaultMediaType, true))
-    if (Object.keys(patch).length === 1 && 'isFavorite' in patch) {
-      const label = getComfortLabel(updated.mediaType)
+    if (Object.keys(patch).length === 1 && 'isComfort' in patch) {
+      showToast(
+        updated.isComfort
+          ? `Added "${updated.title}" to ${targetSection === 'games' ? 'Comfort & Replayables' : 'Comfort Space'}.`
+          : `Removed "${updated.title}" from ${targetSection === 'games' ? 'Comfort & Replayables' : 'Comfort Space'}.`
+      )
+    } else if (Object.keys(patch).length === 1 && 'isFavorite' in patch) {
       showToast(
         updated.isFavorite
-          ? `Marked "${updated.title}" as ${label}.`
-          : `Removed "${updated.title}" from ${targetSection === 'games' ? 'Picks' : 'My Comfort Space'}.`
+          ? `Featured "${updated.title}" in Hall of Fame.`
+          : `Removed "${updated.title}" from Hall of Fame.`
       )
     } else {
       showToast('Entry updated.')
@@ -545,6 +712,23 @@ export function App() {
 
     deleteVaultItem(targetSection, 'archive', userId, id).catch(() => {
       showToast('Could not delete entry from cloud.')
+    })
+  }
+
+  const handleRefreshMetadata = async (item) => {
+    if (!userId || !item) return
+    const targetSection = item.mediaType === 'game' ? 'games' : 'cinema'
+    const defaultMediaType = targetSection === 'games' ? 'game' : 'movie'
+    const setter = targetSection === 'games' ? setGamesArchive : setArchive
+    const enricher = targetSection === 'games' ? enrichGameMetadata : enrichTitleMetadata
+
+    const refreshed = await enricher(item, settings, { force: true })
+    const normalized = normalizeItem(refreshed, defaultMediaType)
+    setter((prev) => applyUpsertToList(prev, normalized, defaultMediaType, true))
+    showToast(`Refreshed artwork & metadata for "${normalized.title}".`)
+
+    await upsertVaultItem(targetSection, 'archive', userId, normalized).catch(() => {
+      showToast('Could not sync refreshed metadata.')
     })
   }
 
@@ -605,16 +789,30 @@ export function App() {
 
       enricher(normalized, settings)
         .then((enriched) => {
-          if (!enriched) return
+          if (!enriched || activeUserIdRef.current !== userId) return
           const merged = normalizeItem({ ...normalized, ...enriched }, defaultMediaType)
+          const liveList = targetSection === 'games' ? gamesArchiveRef.current : archiveRef.current
+          const liveEntry = liveList.find((entry) => entry.id === normalized.id)
+          const syncedEntry = liveEntry
+            ? normalizeItem(
+                {
+                  ...liveEntry,
+                  ...merged,
+                  ratingTier: liveEntry.ratingTier,
+                  memoryNote: liveEntry.memoryNote,
+                  customTags: liveEntry.customTags,
+                  dateWatched: liveEntry.dateWatched,
+                  isComfort: liveEntry.isComfort,
+                  isFavorite: liveEntry.isFavorite,
+                  isPinnedHero: liveEntry.isPinnedHero,
+                },
+                defaultMediaType
+              )
+            : merged
           setter((prev) =>
-            prev.map((entry) =>
-              entry.id === normalized.id
-                ? normalizeItem({ ...entry, ...merged, ratingTier: entry.ratingTier, memoryNote: entry.memoryNote, customTags: entry.customTags, dateWatched: entry.dateWatched }, defaultMediaType)
-                : entry
-            )
+            prev.map((entry) => (entry.id === normalized.id ? syncedEntry : entry))
           )
-          upsertVaultItem(targetSection, 'archive', userId, merged).catch(() => {})
+          upsertVaultItem(targetSection, 'archive', userId, syncedEntry).catch(() => {})
         })
         .catch(() => {})
 
@@ -649,7 +847,7 @@ export function App() {
 
       enricher(normalized, settings)
         .then((enriched) => {
-          if (!enriched) return
+          if (!enriched || activeUserIdRef.current !== userId) return
           const merged = normalizeItem({ ...normalized, ...enriched, isPinnedHero: false }, defaultMediaType)
           setter((prev) =>
             prev.map((entry) => (entry.id === normalized.id ? { ...entry, ...merged } : entry))
@@ -668,16 +866,32 @@ export function App() {
     const nextValue = !item.isFavorite
     const defaultMediaType = isGames ? 'game' : 'movie'
     const updated = normalizeItem({ ...item, isFavorite: nextValue }, defaultMediaType)
-    const label = getComfortLabel(updated.mediaType)
     setActiveItems((prev) => applyUpsertToList(prev, updated, defaultMediaType, false))
     showToast(
       nextValue
-        ? `Marked "${item.title}" as ${label}.`
-        : `Removed "${item.title}" from ${isGames ? 'Picks' : 'My Comfort Space'}.`
+        ? `Featured "${item.title}" in Hall of Fame.`
+        : `Removed "${item.title}" from Hall of Fame.`
     )
 
     upsertVaultItem(section, 'archive', userId, updated).catch(() => {
-      showToast('Could not sync favorite toggle.')
+      showToast('Could not sync Hall of Fame toggle.')
+    })
+  }
+
+  const handleToggleComfort = (item) => {
+    if (!userId) return
+    const nextValue = !item.isComfort
+    const defaultMediaType = isGames ? 'game' : 'movie'
+    const updated = normalizeItem({ ...item, isComfort: nextValue }, defaultMediaType)
+    setActiveItems((prev) => applyUpsertToList(prev, updated, defaultMediaType, false))
+    showToast(
+      nextValue
+        ? `Added "${item.title}" to ${isGames ? 'Comfort & Replayables' : 'Comfort Space'}.`
+        : `Removed "${item.title}" from ${isGames ? 'Comfort & Replayables' : 'Comfort Space'}.`
+    )
+
+    upsertVaultItem(section, 'archive', userId, updated).catch(() => {
+      showToast('Could not sync comfort toggle.')
     })
   }
 
@@ -747,6 +961,9 @@ export function App() {
     await clearVault(section, 'archive', userId)
     setActiveItems([])
     setHeroOverrideId(null)
+    setCategoriesInitialFocus(null)
+    setActiveTab('all')
+    enrichInFlightRef.current = false
     showToast(isGames ? 'Games archive cleared.' : 'Cinema archive cleared.')
   }
 
@@ -848,6 +1065,7 @@ export function App() {
 
     if (legacy.settings) {
       const mergedSettings = {
+        ...settings,
         tmdbApiKey: settings.tmdbApiKey || legacy.settings.tmdbApiKey || '',
         omdbApiKey: settings.omdbApiKey || legacy.settings.omdbApiKey || '',
         rawgApiKey: settings.rawgApiKey || legacy.settings.rawgApiKey || '',
@@ -1013,10 +1231,14 @@ export function App() {
         activeTab={activeTab}
         onTabChange={(tab) => {
           setActiveTab(tab)
+          setCategoriesInitialFocus(null)
           setHeroOverrideId(null)
         }}
         searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
+        onSearchChange={(q) => {
+          setSearchQuery(q)
+          setSearchVisibleCount(36)
+        }}
         onOpenAdd={() => setAddState({ bucket: false })}
         onOpenSettings={() => setSettingsOpen(true)}
         archiveCount={activeItems.length}
@@ -1040,7 +1262,7 @@ export function App() {
         </div>
       ) : (
         <main className="pb-28 lg:pb-24">
-          {!isFiltering && activeTab !== 'categories' && featuredHero && (
+          {!isFiltering && activeTab === 'all' && featuredHero && (
             <HeroBillboard
               item={featuredHero}
               totalFeatured={heroPool.length}
@@ -1078,57 +1300,109 @@ export function App() {
                   </button>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:flex md:flex-wrap md:gap-4">
-                  {searchFiltered.map((item) => (
-                    <ArchiveCard
-                      key={item.id}
-                      item={item}
-                      gridMode
-                      onOpenDetails={(entry) => handleOpenDetails(entry, false)}
-                      onEditNote={(entry) => handleOpenDetails(entry, true)}
-                      onPinToHero={handlePinToHero}
-                      onToggleFavorite={handleToggleFavorite}
-                      onLongPress={(entry) => setTouchSheetItemId(entry.id)}
-                    />
-                  ))}
-                </div>
+                <>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:flex md:flex-wrap md:gap-4">
+                    {searchFiltered.slice(0, searchVisibleCount).map((item) => (
+                      <ArchiveCard
+                        key={item.id}
+                        item={item}
+                        gridMode
+                        onOpenDetails={(entry) => handleOpenDetails(entry, false)}
+                        onEditNote={(entry) => handleOpenDetails(entry, true)}
+                        onPinToHero={handlePinToHero}
+                        onToggleFavorite={handleToggleFavorite}
+                        onToggleComfort={handleToggleComfort}
+                        onLongPress={(entry) => setTouchSheetItemId(entry.id)}
+                      />
+                    ))}
+                  </div>
+                  {searchVisibleCount < searchFiltered.length && (
+                    <div className="mt-8 flex justify-center">
+                      <button
+                        type="button"
+                        onClick={() => setSearchVisibleCount((prev) => prev + 36)}
+                        className="border border-[#242424] bg-[#000000] px-5 py-2.5 text-xs font-semibold text-[#CCCCCC] transition-colors hover:border-[#FF2A2A] hover:text-white"
+                      >
+                        Load More ({searchFiltered.length - searchVisibleCount} remaining)
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </section>
           ) : activeTab === 'categories' ? (
             <CategoriesView
-              key={section}
+              key={`${section}-${categoriesInitialFocus?.quickFilter || 'none'}-${categoriesInitialFocus?.type || 'all'}-${categoriesInitialFocus?.name || 'none'}`}
               section={section}
               items={activeItems}
               preferredLanguages={settings.preferredLanguages}
+              hallOfFameMode={
+                normalizeLandingShelves(settings.landingShelves).find(
+                  (s) => s.id === 'hall_of_fame'
+                )?.mode || 'favorites_or_perfect'
+              }
+              initialFocus={categoriesInitialFocus}
               onOpenDetails={(item) => handleOpenDetails(item, false)}
               onEditNote={(item) => handleOpenDetails(item, true)}
               onPinToHero={handlePinToHero}
               onToggleFavorite={handleToggleFavorite}
+              onToggleComfort={handleToggleComfort}
               onLongPress={(item) => setTouchSheetItemId(item.id)}
               onOpenAdd={() => setAddState({ bucket: false })}
             />
-          ) : tabFiltered.length === 0 ? (
-            <section className="mx-auto max-w-[1680px] px-4 pt-[calc(env(safe-area-inset-top)+6rem)] text-center sm:px-8 sm:pt-[calc(env(safe-area-inset-top)+7rem)] lg:px-12">
-              <div className="mx-auto max-w-md border border-[#1A1A1A] bg-[#000000] p-8">
-                <p className="font-display text-lg font-bold text-white">
-                  {!isGames && activeTab === 'suggestions'
-                    ? 'No comfort titles yet'
-                    : 'No entries in this view yet'}
-                </p>
-                <p className="mt-2 text-xs text-[#888888]">
-                  {!isGames && activeTab === 'suggestions'
-                    ? 'Mark any movie or show as My Comfort Movie or My Comfort Show from its card to feature it here.'
-                    : 'Switch back or add an entry to populate this view.'}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('all')}
-                  className="mt-5 border border-[#FF2A2A] bg-[#E50914] px-4 py-2 text-xs font-bold text-white hover:bg-[#FF2A2A]"
-                >
-                  View All
-                </button>
-              </div>
-            </section>
+          ) : activeTab === 'movie' ||
+            activeTab === 'tv' ||
+            activeTab === 'suggestions' ? (
+            tabFiltered.length === 0 ? (
+              <section className="mx-auto max-w-[1680px] px-4 pt-[calc(env(safe-area-inset-top)+6rem)] text-center sm:px-8 sm:pt-[calc(env(safe-area-inset-top)+7rem)] lg:px-12">
+                <div className="mx-auto max-w-md border border-[#1A1A1A] bg-[#000000] p-8">
+                  <p className="font-display text-lg font-bold text-white">
+                    {!isGames && activeTab === 'suggestions'
+                      ? 'No comfort titles yet'
+                      : 'No entries in this view yet'}
+                  </p>
+                  <p className="mt-2 text-xs text-[#888888]">
+                    {!isGames && activeTab === 'suggestions'
+                      ? 'Mark any movie or show for Comfort Space from its card or Detail view to feature it here.'
+                      : 'Switch back or add an entry to populate this view.'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('all')}
+                    className="mt-5 border border-[#FF2A2A] bg-[#E50914] px-4 py-2 text-xs font-bold text-white hover:bg-[#FF2A2A]"
+                  >
+                    View All
+                  </button>
+                </div>
+              </section>
+            ) : (
+              <ArchiveSpaceView
+                key={`${section}-${activeTab}`}
+                section={section}
+                title={
+                  activeTab === 'movie'
+                    ? 'My Movies'
+                    : activeTab === 'tv'
+                      ? 'My TV Shows'
+                      : isGames
+                        ? 'Recommended Games'
+                        : 'Comfort Space'
+                }
+                subtitle={
+                  activeTab === 'suggestions' && !isGames
+                    ? 'Your comfort movies and shows for instant rewatches'
+                    : undefined
+                }
+                items={tabFiltered}
+                onOpenDetails={(item) => handleOpenDetails(item, false)}
+                onEditNote={(item) => handleOpenDetails(item, true)}
+                onPinToHero={handlePinToHero}
+                onToggleFavorite={handleToggleFavorite}
+                onToggleComfort={handleToggleComfort}
+                onLongPress={(item) => setTouchSheetItemId(item.id)}
+                onOpenAdd={() => setAddState({ bucket: false })}
+              />
+            )
           ) : (
             <motion.div
               key={`${section}-${activeTab}`}
@@ -1137,30 +1411,54 @@ export function App() {
               transition={{ duration: 0.28, ease: EASE }}
               className="mt-8 space-y-10 sm:mt-10 sm:space-y-12"
             >
-              {simpleRows.map((row) => (
+              {landingRows.map((row) => (
                 <CarouselRow
                   key={row.id}
                   title={row.title}
                   items={row.items}
+                  maxItems={row.maxItems}
+                  alwaysShowViewMore={row.alwaysShowViewMore}
+                  emptyMessage={row.emptyMessage}
+                  onViewMore={row.onViewMore}
                   onOpenDetails={(item) => handleOpenDetails(item, false)}
                   onEditNote={(item) => handleOpenDetails(item, true)}
                   onPinToHero={handlePinToHero}
                   onToggleFavorite={handleToggleFavorite}
+                  onToggleComfort={handleToggleComfort}
                   onLongPress={(item) => setTouchSheetItemId(item.id)}
                 />
               ))}
 
-              {activeTab === 'all' && (
-                <BucketListSection
-                  items={activeBucketItems}
-                  section={section}
-                  isHidden={settings.bucketListHidden}
-                  onToggleHidden={handleToggleBucketHidden}
-                  onAddBucket={() => setAddState({ bucket: true })}
-                  onPromoteItem={handlePromoteBucketItem}
-                  onRemoveItem={handleRemoveBucketItem}
-                />
-              )}
+              <BucketListSection
+                items={activeBucketItems}
+                section={section}
+                isHidden={settings.bucketListHidden}
+                onToggleHidden={handleToggleBucketHidden}
+                onAddBucket={() => setAddState({ bucket: true })}
+                onPromoteItem={handlePromoteBucketItem}
+                onRemoveItem={handleRemoveBucketItem}
+              />
+
+              <section className="mx-auto max-w-[1680px] px-4 sm:px-8 lg:px-12">
+                <div className="flex flex-wrap items-center justify-between gap-3 border border-[#1A1A1A] bg-[#000000] px-4 py-3.5 sm:px-5">
+                  <span className="font-mono text-[11px] font-semibold tracking-wider text-[#888888] uppercase">
+                    FULL ARCHIVE · {activeItems.length}{' '}
+                    {activeItems.length === 1 ? 'TITLE' : 'TITLES'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCategoriesInitialFocus({ quickFilter: 'all', allSort: 'recent' })
+                      setActiveTab('categories')
+                      window.scrollTo({ top: 0, behavior: 'smooth' })
+                    }}
+                    className="inline-flex items-center gap-1.5 border border-[#242424] bg-[#000000] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:border-[#FF2A2A]"
+                  >
+                    <span>Browse All</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </section>
             </motion.div>
           )}
         </main>
@@ -1171,6 +1469,7 @@ export function App() {
         activeTab={activeTab}
         onTabChange={(tab) => {
           setActiveTab(tab)
+          setCategoriesInitialFocus(null)
           setHeroOverrideId(null)
         }}
         onOpenAdd={() => setAddState({ bucket: false })}
@@ -1186,6 +1485,7 @@ export function App() {
             onEditNote={(item) => handleOpenDetails(item, true)}
             onPinToHero={handlePinToHero}
             onToggleFavorite={handleToggleFavorite}
+            onToggleComfort={handleToggleComfort}
             onShare={handleShareItem}
             onChangeVerdict={(item, nextTier) =>
               handleUpdateTitle(item.id, { ratingTier: nextTier })
@@ -1205,6 +1505,7 @@ export function App() {
             onRemove={handleRemoveTitle}
             onPinToHero={handlePinToHero}
             onShare={handleShareItem}
+            onRefreshMetadata={handleRefreshMetadata}
           />
         )}
       </AnimatePresence>
@@ -1246,6 +1547,7 @@ export function App() {
             archiveCount={archive.length}
             gamesCount={gamesArchive.length}
             bucketCount={bucketList.length + gamesBucketList.length}
+            availableSpotlightCategories={availableSpotlightCategories}
             onSaveSettings={handleSaveSettings}
             onExportBackup={handleExportBackup}
             onImportBackup={handleImportBackup}

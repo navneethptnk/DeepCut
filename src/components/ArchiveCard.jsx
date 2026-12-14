@@ -1,18 +1,20 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Heart, Info, PenLine, Pin, PinOff } from 'lucide-react'
+import { Coffee, Heart, Info, PenLine, Pin, PinOff } from 'lucide-react'
 import { useIsMobile, useIsTouchDevice } from '../hooks/useIsMobile'
-import { getComfortLabel, getRatingTier } from '../utils/ratings'
+import { buildOrderedArtworkSources } from '../utils/mediaAspect'
+import { getRatingTier } from '../utils/ratings'
 import { CinemaImage } from './CinemaImage'
 
 const EASE = [0.22, 1, 0.36, 1]
 
-export function ArchiveCard({
+export const ArchiveCard = memo(function ArchiveCard({
   item,
   onOpenDetails,
   onEditNote,
   onPinToHero,
   onToggleFavorite,
+  onToggleComfort,
   onLongPress,
   onHoverStateChange,
   gridMode = false,
@@ -26,7 +28,6 @@ export function ArchiveCard({
   const suppressNextClickRef = useRef(false)
 
   const tier = getRatingTier(item.ratingTier)
-  const comfortLabel = getComfortLabel(item.mediaType)
 
   useEffect(() => {
     return () => {
@@ -95,12 +96,22 @@ export function ArchiveCard({
     onOpenDetails(item)
   }
 
-  const hasDistinctBackdrop = Boolean(
-    item.backdropCardUrl && item.posterUrl && item.backdropCardUrl !== item.posterUrl
-  )
-  const primaryPosterSrc = isMobile
-    ? item.posterUrl || item.backdropCardUrl
-    : item.backdropCardUrl || item.posterUrl
+  const mediaSection = item.mediaType === 'game' ? 'games' : 'cinema'
+  const cardSources = isMobile
+    ? buildOrderedArtworkSources(
+        [item.posterUrl, item.backdropCardUrl, item.backdropHeroUrl],
+        'poster',
+        mediaSection,
+        item
+      )
+    : buildOrderedArtworkSources(
+        [item.backdropCardUrl, item.backdropHeroUrl, item.posterUrl],
+        'card',
+        mediaSection,
+        item
+      )
+  const primaryPosterSrc = cardSources[0] || null
+  const fallbackPosterSources = cardSources.slice(1)
 
   const sizeClass = gridMode
     ? 'w-full aspect-[2/3] md:aspect-video md:w-[290px]'
@@ -138,14 +149,11 @@ export function ArchiveCard({
         >
           <CinemaImage
             src={primaryPosterSrc}
-            fallbackSrc={item.posterUrl}
+            fallbackSrc={fallbackPosterSources}
             alt={item.title}
+            expectedOrientation={isMobile ? 'portrait' : 'landscape'}
             className="h-full w-full"
-            imgClassName={
-              isMobile || hasDistinctBackdrop
-                ? 'object-cover object-center'
-                : 'object-cover object-[50%_22%]'
-            }
+            imgClassName="object-cover object-center"
           />
 
           <div className="absolute right-0 bottom-0 left-0 bg-[#000000]/85 px-2.5 py-2">
@@ -231,14 +239,27 @@ export function ArchiveCard({
                     </button>
                     <button
                       type="button"
+                      onClick={() => onToggleComfort?.(item)}
+                      className={`flex h-7 w-7 items-center justify-center border transition-colors duration-150 ${
+                        item.isComfort
+                          ? 'border-amber-500 bg-[#000000] text-amber-300'
+                          : 'border-[#242424] bg-[#000000] text-[#888888] hover:border-[#FF2A2A] hover:text-white'
+                      }`}
+                      title={item.isComfort ? 'Remove from Comfort Space' : 'Add to Comfort Space'}
+                      aria-label={item.isComfort ? 'Remove from Comfort Space' : 'Add to Comfort Space'}
+                    >
+                      <Coffee className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => onToggleFavorite(item)}
                       className={`flex h-7 w-7 items-center justify-center border transition-colors duration-150 ${
                         item.isFavorite
                           ? 'border-rose-500 bg-[#000000] text-rose-400'
                           : 'border-[#242424] bg-[#000000] text-[#888888] hover:border-[#FF2A2A] hover:text-white'
                       }`}
-                      title={item.isFavorite ? `Remove from ${comfortLabel}` : comfortLabel}
-                      aria-label={comfortLabel}
+                      title={item.isFavorite ? 'Remove from Hall of Fame' : 'Feature in Hall of Fame'}
+                      aria-label={item.isFavorite ? 'Remove from Hall of Fame' : 'Feature in Hall of Fame'}
                     >
                       <Heart
                         className={`h-3 w-3 ${
@@ -271,29 +292,36 @@ export function ArchiveCard({
                   {item.overview}
                 </p>
 
-                <button
-                  type="button"
-                  onClick={() => onToggleFavorite(item)}
-                  className={`mt-2.5 flex w-full items-center justify-between border px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
-                    item.isFavorite
-                      ? 'border-[#FF2A2A] bg-[#140505] text-white'
-                      : 'border-[#1A1A1A] bg-[#000000] text-[#AAAAAA] hover:border-[#FF2A2A] hover:text-white'
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-1.5">
+                <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onToggleComfort?.(item)}
+                    className={`flex items-center justify-center gap-1 border px-2 py-1.5 text-[10px] font-semibold transition-colors ${
+                      item.isComfort
+                        ? 'border-amber-500 bg-[#140D02] text-amber-200'
+                        : 'border-[#1A1A1A] bg-[#000000] text-[#AAAAAA] hover:border-[#FF2A2A] hover:text-white'
+                    }`}
+                  >
+                    <Coffee className="h-3 w-3 shrink-0" />
+                    <span className="truncate">Comfort</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onToggleFavorite(item)}
+                    className={`flex items-center justify-center gap-1 border px-2 py-1.5 text-[10px] font-semibold transition-colors ${
+                      item.isFavorite
+                        ? 'border-[#FF2A2A] bg-[#140505] text-white'
+                        : 'border-[#1A1A1A] bg-[#000000] text-[#AAAAAA] hover:border-[#FF2A2A] hover:text-white'
+                    }`}
+                  >
                     <Heart
-                      className={`h-3 w-3 ${
+                      className={`h-3 w-3 shrink-0 ${
                         item.isFavorite ? 'fill-[#FF2A2A] text-[#FF2A2A]' : ''
                       }`}
                     />
-                    <span>{comfortLabel}</span>
-                  </span>
-                  {item.isFavorite && (
-                    <span className="font-mono text-[9px] tracking-wider text-[#FF2A2A] uppercase">
-                      Picked
-                    </span>
-                  )}
-                </button>
+                    <span className="truncate">Hall of Fame</span>
+                  </button>
+                </div>
               </div>
             </motion.div>
           )}
@@ -301,4 +329,4 @@ export function ArchiveCard({
       </div>
     </div>
   )
-}
+})

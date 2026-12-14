@@ -13,6 +13,83 @@ const RAPID_BACKFILL_KICKSTART_PREFIX = 'deepcut.rapidbackfill.kickstart.v1.'
 
 const VAULT_ENTRIES_TABLE = 'vault_entries'
 const USER_SETTINGS_TABLE = 'user_settings'
+const INITIAL_VAULT_PAGE_SIZE = 100
+const BACKGROUND_VAULT_PAGE_SIZE = 400
+
+const VAULT_DISPLAY_COLUMNS = [
+  'client_id',
+  'source',
+  'external_id',
+  'media_type',
+  'original_language',
+  'title',
+  'release_year',
+  'certification',
+  'runtime_display',
+  'platforms',
+  'genres',
+  'overview',
+  'tmdb_rating',
+  'rating_tier',
+  'cast_list',
+  'poster_url',
+  'backdrop_card_url',
+  'backdrop_hero_url',
+  'memory_note',
+  'custom_tags',
+  'date_watched',
+  'added_at',
+  'is_pinned_hero',
+  'is_favorite',
+  'is_comfort',
+].join(',')
+
+export const DEFAULT_LANDING_SHELVES = [
+  { id: 'comfort', label: 'Comfort Space', enabled: true },
+  { id: 'hall_of_fame', label: 'Hall of Fame', enabled: true, mode: 'favorites_or_perfect' },
+  { id: 'recent', label: 'Recently Logged', enabled: true, spotlightCategory: null },
+]
+
+export function normalizeLandingShelves(rawShelves) {
+  const defaultsById = new Map(DEFAULT_LANDING_SHELVES.map((s) => [s.id, { ...s }]))
+  const seen = new Set()
+  const normalized = []
+
+  if (Array.isArray(rawShelves)) {
+    for (const entry of rawShelves) {
+      const id = entry?.id
+      if (!id || !defaultsById.has(id) || seen.has(id)) continue
+      seen.add(id)
+      const base = defaultsById.get(id)
+      const next = {
+        ...base,
+        enabled: entry.enabled !== undefined ? Boolean(entry.enabled) : base.enabled,
+      }
+      if (id === 'hall_of_fame') {
+        next.mode = entry.mode === 'manual_favorites' ? 'manual_favorites' : 'favorites_or_perfect'
+      }
+      if (id === 'recent') {
+        next.spotlightCategory =
+          typeof entry.spotlightCategory === 'string' && entry.spotlightCategory.trim()
+            ? entry.spotlightCategory.trim()
+            : null
+      }
+      normalized.push(next)
+    }
+  }
+
+  for (const def of DEFAULT_LANDING_SHELVES) {
+    if (!seen.has(def.id)) {
+      normalized.push({ ...def })
+    }
+  }
+
+  if (!normalized.some((s) => s.enabled)) {
+    normalized[0].enabled = true
+  }
+
+  return normalized
+}
 
 const DEFAULT_SETTINGS = {
   tmdbApiKey: '',
@@ -21,6 +98,7 @@ const DEFAULT_SETTINGS = {
   providerMode: 'auto',
   bucketListHidden: false,
   preferredLanguages: [],
+  landingShelves: DEFAULT_LANDING_SHELVES.map((s) => ({ ...s })),
 }
 
 function storageGet(key) {
@@ -91,6 +169,7 @@ export function normalizeItem(item, defaultMediaType = 'movie') {
         : Date.now(),
     isPinnedHero: Boolean(item.isPinnedHero),
     isFavorite: Boolean(item.isFavorite),
+    isComfort: Boolean(item.isComfort ?? item.is_comfort),
   }
 }
 
@@ -121,6 +200,7 @@ function mapRowToItem(row) {
       addedAt: row.added_at,
       isPinnedHero: row.is_pinned_hero,
       isFavorite: row.is_favorite,
+      isComfort: Boolean(row.is_comfort),
     },
     row.media_type
   )
@@ -161,11 +241,17 @@ function mapItemToRow(section, listType, userId, item) {
     added_at: normalized.addedAt,
     is_pinned_hero: listType === 'archive' ? normalized.isPinnedHero : false,
     is_favorite: normalized.isFavorite,
+    is_comfort: normalized.isComfort,
   }
 }
 
 function mapSettingsRowToModel(row) {
-  if (!row) return { ...DEFAULT_SETTINGS }
+  if (!row) {
+    return {
+      ...DEFAULT_SETTINGS,
+      landingShelves: normalizeLandingShelves([]),
+    }
+  }
   return {
     tmdbApiKey: String(row.tmdb_api_key || ''),
     omdbApiKey: String(row.omdb_api_key || ''),
@@ -175,6 +261,7 @@ function mapSettingsRowToModel(row) {
     preferredLanguages: Array.isArray(row.preferred_languages)
       ? Array.from(new Set(row.preferred_languages.map(normalizeLanguageCode).filter(Boolean)))
       : [],
+    landingShelves: normalizeLandingShelves(row.landing_shelves),
   }
 }
 
@@ -192,29 +279,81 @@ function mapSettingsModelToRow(userId, settings) {
     preferred_languages: Array.isArray(merged.preferredLanguages)
       ? Array.from(new Set(merged.preferredLanguages.map(normalizeLanguageCode).filter(Boolean)))
       : [],
+    landing_shelves: normalizeLandingShelves(merged.landingShelves),
   }
 }
 
-async function fetchVault(section, listType, userId) {
+async function fetchVaultRange(section, listType, userId, from, to) {
   const client = requireSupabase()
   const { data, error } = await client
     .from(VAULT_ENTRIES_TABLE)
-    .select('*')
+    .select(VAULT_DISPLAY_COLUMNS)
     .eq('user_id', userId)
     .eq('section', section)
     .eq('list_type', listType)
     .order('added_at', { ascending: false })
+    .range(from, to)
 
   if (error) throw error
   return (data || []).map(mapRowToItem)
 }
 
-export async function fetchAllUserVaults(userId) {
+async function fetchRemainingVaultPages(section, listType, userId, startOffset) {
+  const collected = []
+  let offset = startOffset
+  while (true) {
+    const chunk = await fetchVaultRange(
+      section,
+      listType,
+      userId,
+      offset,
+      offset + BACKGROUND_VAULT_PAGE_SIZE - 1
+    )
+    collected.push(...chunk)
+    if (chunk.length < BACKGROUND_VAULT_PAGE_SIZE) break
+    offset += BACKGROUND_VAULT_PAGE_SIZE
+  }
+  return collected
+}
+
+export async function fetchInitialUserVaults(userId) {
+  const limit = INITIAL_VAULT_PAGE_SIZE
   const [archive, gamesArchive, bucketList, gamesBucketList] = await Promise.all([
-    fetchVault('cinema', 'archive', userId),
-    fetchVault('games', 'archive', userId),
-    fetchVault('cinema', 'bucket_list', userId),
-    fetchVault('games', 'bucket_list', userId),
+    fetchVaultRange('cinema', 'archive', userId, 0, limit - 1),
+    fetchVaultRange('games', 'archive', userId, 0, limit - 1),
+    fetchVaultRange('cinema', 'bucket_list', userId, 0, limit - 1),
+    fetchVaultRange('games', 'bucket_list', userId, 0, limit - 1),
+  ])
+
+  return {
+    archive,
+    gamesArchive,
+    bucketList,
+    gamesBucketList,
+    hasMore: {
+      archive: archive.length === limit,
+      gamesArchive: gamesArchive.length === limit,
+      bucketList: bucketList.length === limit,
+      gamesBucketList: gamesBucketList.length === limit,
+    },
+    initialPageSize: limit,
+  }
+}
+
+export async function fetchRemainingUserVaults(userId, hasMore, startOffset = INITIAL_VAULT_PAGE_SIZE) {
+  const [archive, gamesArchive, bucketList, gamesBucketList] = await Promise.all([
+    hasMore?.archive
+      ? fetchRemainingVaultPages('cinema', 'archive', userId, startOffset)
+      : Promise.resolve([]),
+    hasMore?.gamesArchive
+      ? fetchRemainingVaultPages('games', 'archive', userId, startOffset)
+      : Promise.resolve([]),
+    hasMore?.bucketList
+      ? fetchRemainingVaultPages('cinema', 'bucket_list', userId, startOffset)
+      : Promise.resolve([]),
+    hasMore?.gamesBucketList
+      ? fetchRemainingVaultPages('games', 'bucket_list', userId, startOffset)
+      : Promise.resolve([]),
   ])
   return { archive, gamesArchive, bucketList, gamesBucketList }
 }

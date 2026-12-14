@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react'
 import { getRatingTier } from '../utils/ratings'
+import { buildOrderedArtworkSources } from '../utils/mediaAspect'
 import { generateShareCardBlob } from '../utils/shareCardImage'
 import {
   buildShareTargets,
@@ -239,9 +240,17 @@ export function ShareModal({ item, onClose, onToast }) {
             <div className="flex gap-3.5 p-3.5">
               <div className="aspect-[2/3] w-20 shrink-0 overflow-hidden border border-[#1A1A1A]">
                 <CinemaImage
-                  src={item.posterUrl || item.backdropCardUrl}
+                  src={
+                    buildOrderedArtworkSources(
+                      [item.posterUrl, item.backdropCardUrl],
+                      'poster',
+                      item.mediaType === 'game' ? 'games' : 'cinema',
+                      item
+                    )[0] || null
+                  }
                   fallbackSrc={item.backdropCardUrl}
                   alt={item.title}
+                  expectedOrientation="portrait"
                   className="h-full w-full"
                 />
               </div>

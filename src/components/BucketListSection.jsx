@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Check, Eye, EyeOff, Plus, X } from 'lucide-react'
+import { buildOrderedArtworkSources } from '../utils/mediaAspect'
 import { CinemaImage } from './CinemaImage'
 
 export function BucketListSection({
@@ -74,9 +75,17 @@ export function BucketListSection({
               className="flex items-center gap-3 border border-[#1A1A1A] bg-[#000000] p-2.5 transition-colors duration-150 hover:border-[#2E2E2E]"
             >
               <CinemaImage
-                src={item.posterUrl || item.backdropCardUrl}
+                src={
+                  buildOrderedArtworkSources(
+                    [item.posterUrl, item.backdropCardUrl],
+                    'poster',
+                    section,
+                    item
+                  )[0] || null
+                }
                 fallbackSrc={item.backdropCardUrl}
                 alt={item.title}
+                expectedOrientation="portrait"
                 className="h-14 w-10 shrink-0 border border-[#1A1A1A]"
               />
 

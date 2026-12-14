@@ -1,7 +1,6 @@
 import { useEffect } from 'react'
 import { motion } from 'framer-motion'
-import { Heart, Info, PenLine, Pin, PinOff, Share2, X } from 'lucide-react'
-import { getComfortLabel } from '../utils/ratings'
+import { Coffee, Heart, Info, PenLine, Pin, PinOff, Share2, X } from 'lucide-react'
 import { CinemaImage } from './CinemaImage'
 import { VerdictSelector } from './VerdictSelector'
 
@@ -14,11 +13,10 @@ export function TouchActionSheet({
   onEditNote,
   onPinToHero,
   onToggleFavorite,
+  onToggleComfort,
   onShare,
   onChangeVerdict,
 }) {
-  const comfortLabel = getComfortLabel(item.mediaType)
-
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.key === 'Escape') onClose()
@@ -157,6 +155,29 @@ export function TouchActionSheet({
           <button
             type="button"
             onClick={() => {
+              onToggleComfort?.(item)
+              onClose()
+            }}
+            className="flex w-full items-center justify-between gap-3 px-5 py-3.5 text-left text-sm font-medium text-white active:bg-[#111111]"
+          >
+            <span className="flex items-center gap-3">
+              <Coffee
+                className={`h-4 w-4 ${
+                  item.isComfort ? 'text-amber-300' : 'text-[#B3B3B3]'
+                }`}
+              />
+              <span>{item.isComfort ? 'Remove from Comfort Space' : 'Comfort Space'}</span>
+            </span>
+            {item.isComfort && (
+              <span className="border border-amber-500 px-1.5 py-0.5 font-mono text-[9px] font-semibold tracking-wider text-amber-300 uppercase">
+                Comfort
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
               onToggleFavorite(item)
               onClose()
             }}
@@ -168,11 +189,11 @@ export function TouchActionSheet({
                   item.isFavorite ? 'fill-[#FF2A2A] text-[#FF2A2A]' : 'text-[#B3B3B3]'
                 }`}
               />
-              <span>{comfortLabel}</span>
+              <span>{item.isFavorite ? 'Remove from Hall of Fame' : 'Feature in Hall of Fame'}</span>
             </span>
             {item.isFavorite && (
               <span className="border border-[#FF2A2A] px-1.5 py-0.5 font-mono text-[9px] font-semibold tracking-wider text-[#FF2A2A] uppercase">
-                Picked
+                Fame
               </span>
             )}
           </button>

@@ -1,3 +1,5 @@
+import { isCrossMediaCorruptedUrl, upgradeArtworkUrl } from '../utils/mediaAspect'
+
 const RAWG_BASE_URL = 'https://api.rawg.io/api'
 const WIKI_API_URL = 'https://en.wikipedia.org/w/api.php'
 const WIKIDATA_API_URL = 'https://www.wikidata.org/w/api.php'
@@ -147,7 +149,7 @@ async function searchSteamGames(query) {
   return items.slice(0, 8).map((entry) => {
     const appId = entry.id
     const verticalArt = `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/library_600x900_2x.jpg`
-    const landscapeArt = `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg`
+    const landscapeArt = `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/capsule_616x353.jpg`
     const heroArt = `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/library_hero.jpg`
     const platforms = ['PC']
     return {
@@ -204,7 +206,11 @@ async function fetchWikipediaGames(query) {
       const cleanTitle = page.title.replace(/\s*\(video game\)\s*$/i, '').trim()
       const extract = page.extract ? page.extract.split('\n')[0] : ''
       const yearMatch = extract.match(/\b(19\d\d|20[0-3]\d)\b/)
+      const imgMeta = page.original || page.thumbnail
       const img = page.original?.source || page.thumbnail?.source || null
+      const w = Number(imgMeta?.width || 0)
+      const h = Number(imgMeta?.height || 0)
+      const isLandscape = w > 0 && h > 0 && w > h * 1.15
       return {
         uid: `wiki-game-${page.pageid}`,
         source: 'wikipedia-game',
@@ -215,9 +221,9 @@ async function fetchWikipediaGames(query) {
         releaseYear: yearMatch ? yearMatch[1] : '',
         platforms: [],
         overview: extract,
-        posterUrl: img,
-        backdropCardUrl: img,
-        backdropHeroUrl: img,
+        posterUrl: isLandscape ? null : img,
+        backdropCardUrl: isLandscape ? img : null,
+        backdropHeroUrl: isLandscape ? img : null,
       }
     })
 }
@@ -396,8 +402,10 @@ export async function fetchGameDetails(previewItem, settings) {
         stripHtml(steamData?.short_description) || previewItem.overview || 'No synopsis available.',
       cast: developers.slice(0, 3),
       posterUrl: previewItem.posterUrl,
-      backdropCardUrl: steamData?.header_image || previewItem.backdropCardUrl,
-      backdropHeroUrl: previewItem.backdropHeroUrl || steamData?.header_image,
+      backdropCardUrl:
+        previewItem.backdropCardUrl || upgradeArtworkUrl(steamData?.header_image, 'card'),
+      backdropHeroUrl:
+        previewItem.backdropHeroUrl || upgradeArtworkUrl(steamData?.header_image, 'hero'),
     }
   }
 
@@ -421,56 +429,66 @@ export async function fetchGameDetails(previewItem, settings) {
     overview: previewItem.overview || 'No synopsis available.',
     cast: wd?.developers || [],
     posterUrl: previewItem.posterUrl,
-    backdropCardUrl: previewItem.backdropCardUrl || previewItem.posterUrl,
-    backdropHeroUrl: previewItem.backdropHeroUrl || previewItem.posterUrl,
+    backdropCardUrl: previewItem.backdropCardUrl || null,
+    backdropHeroUrl: previewItem.backdropHeroUrl || null,
   }
 }
 
-export async function enrichGameMetadata(draft, settings) {
-  const title = String(draft?.title || '').trim()
-  if (!title) return draft
+export async function enrichGameMetadata(draft, settings, options = {}) {
+  const searchTitle = String(draft?.title || '').trim()
+  if (!searchTitle) return draft
+
+  const force = Boolean(options?.force)
 
   try {
-    const searchRes = await searchGames(title, settings)
+    const searchRes = await searchGames(searchTitle, settings)
     const candidates = Array.isArray(searchRes?.results) ? searchRes.results : []
     if (candidates.length === 0) return draft
 
-    const targetTitle = title.toLowerCase()
+    const targetTitle = searchTitle.toLowerCase()
     const bestMatch =
-      candidates.find((c) => c.title.toLowerCase() === targetTitle && c.posterUrl) ||
-      candidates.find((c) => c.posterUrl) ||
+      candidates.find((c) => c.title.toLowerCase() === targetTitle && (c.posterUrl || c.backdropCardUrl)) ||
+      candidates.find((c) => c.posterUrl || c.backdropCardUrl) ||
       candidates[0]
 
     const details = await fetchGameDetails(bestMatch, settings)
 
+    const posterCorrupt = force || isCrossMediaCorruptedUrl(draft.posterUrl, 'games')
+    const cardCorrupt = force || isCrossMediaCorruptedUrl(draft.backdropCardUrl, 'games')
+    const heroCorrupt = force || isCrossMediaCorruptedUrl(draft.backdropHeroUrl, 'games')
+
+    const cleanPoster = posterCorrupt ? null : upgradeArtworkUrl(draft.posterUrl, 'poster')
+    const cleanCard = cardCorrupt ? null : upgradeArtworkUrl(draft.backdropCardUrl, 'card')
+    const cleanHero = heroCorrupt ? null : upgradeArtworkUrl(draft.backdropHeroUrl, 'hero')
+
     return {
       ...draft,
-      externalId: draft.externalId || details.externalId,
-      releaseYear: draft.releaseYear || details.releaseYear || '',
-      certification: draft.certification || details.certification || '',
+      externalId: force ? details.externalId || draft.externalId : draft.externalId || details.externalId,
+      releaseYear: (force ? details.releaseYear : draft.releaseYear) || details.releaseYear || '',
+      certification: (force ? details.certification : draft.certification) || details.certification || '',
       platforms:
-        Array.isArray(draft.platforms) && draft.platforms.length > 0
+        !force && Array.isArray(draft.platforms) && draft.platforms.length > 0
           ? draft.platforms
           : details.platforms || ['PC'],
       genres:
-        Array.isArray(draft.genres) && draft.genres.length > 0 && draft.source !== 'manual'
+        !force && Array.isArray(draft.genres) && draft.genres.length > 0 && draft.source !== 'manual'
           ? draft.genres
           : details.genres?.length
             ? details.genres
             : draft.genres || ['Action'],
       cast:
-        Array.isArray(draft.cast) && draft.cast.length > 0
+        !force && Array.isArray(draft.cast) && draft.cast.length > 0
           ? draft.cast
           : details.cast || [],
       overview:
-        draft.overview && draft.overview !== 'Personal game archive entry.'
+        !force && draft.overview && draft.overview !== 'Personal game archive entry.'
           ? draft.overview
           : details.overview || draft.overview || '',
-      posterUrl: draft.posterUrl || details.posterUrl || details.backdropCardUrl || null,
+      posterUrl: cleanPoster || upgradeArtworkUrl(details.posterUrl, 'poster') || upgradeArtworkUrl(details.backdropCardUrl, 'poster') || null,
       backdropCardUrl:
-        draft.backdropCardUrl || details.backdropCardUrl || details.posterUrl || draft.posterUrl || null,
+        cleanCard || upgradeArtworkUrl(details.backdropCardUrl, 'card') || null,
       backdropHeroUrl:
-        draft.backdropHeroUrl || details.backdropHeroUrl || details.posterUrl || draft.posterUrl || null,
+        cleanHero || upgradeArtworkUrl(details.backdropHeroUrl, 'hero') || null,
     }
   } catch {
     return draft

@@ -187,7 +187,7 @@ export function AddTitleModal({
       addedAt: Date.now(),
     }
 
-    if (!itemToSave.posterUrl) {
+    if (!itemToSave.posterUrl || !itemToSave.backdropHeroUrl) {
       itemToSave = isGames
         ? await enrichGameMetadata(itemToSave, settings)
         : await enrichTitleMetadata(itemToSave, settings)
@@ -217,7 +217,7 @@ export function AddTitleModal({
         : customTags
 
     const poster = manualPosterUrl.trim() || null
-    const backdrop = manualBackdropUrl.trim() || poster
+    const backdrop = manualBackdropUrl.trim() || null
 
     let draft = {
       id: `manual-${Date.now()}`,

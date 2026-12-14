@@ -1,14 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react'
 import { ArchiveCard } from './ArchiveCard'
 
 export function CarouselRow({
   title,
   items,
+  maxItems = null,
+  onViewMore,
+  alwaysShowViewMore = false,
+  emptyMessage = '',
   onOpenDetails,
   onEditNote,
   onPinToHero,
   onToggleFavorite,
+  onToggleComfort,
   onLongPress,
 }) {
   const scrollerRef = useRef(null)
@@ -17,6 +22,13 @@ export function CarouselRow({
   const [pageCount, setPageCount] = useState(1)
   const [activePage, setActivePage] = useState(0)
   const [cardExpanded, setCardExpanded] = useState(false)
+
+  const visibleItems = useMemo(
+    () => (maxItems && items.length > maxItems ? items.slice(0, maxItems) : items),
+    [items, maxItems]
+  )
+  const hasOverflow = items.length > visibleItems.length
+  const showViewMore = Boolean(onViewMore && (hasOverflow || alwaysShowViewMore))
 
   const syncScrollMetrics = useCallback(() => {
     const el = scrollerRef.current
@@ -38,7 +50,7 @@ export function CarouselRow({
     syncScrollMetrics()
     window.addEventListener('resize', syncScrollMetrics)
     return () => window.removeEventListener('resize', syncScrollMetrics)
-  }, [items.length, syncScrollMetrics])
+  }, [visibleItems.length, syncScrollMetrics])
 
   const scrollByDirection = (direction) => {
     const el = scrollerRef.current
@@ -50,24 +62,54 @@ export function CarouselRow({
     })
   }
 
-  if (!items || items.length === 0) return null
+  if (!items || items.length === 0) {
+    if (!emptyMessage) return null
+    return (
+      <section className="relative z-10">
+        <div className="mx-auto mb-3 flex max-w-[1680px] items-end justify-between px-4 sm:px-8 lg:px-12">
+          <div className="flex items-baseline gap-2.5">
+            <h2 className="font-display text-lg font-bold tracking-tight text-white sm:text-xl lg:text-[22px]">
+              {title}
+            </h2>
+            <span className="text-xs font-medium text-[#666666]">0</span>
+          </div>
+        </div>
+        <div className="mx-auto max-w-[1680px] px-4 sm:px-8 lg:px-12">
+          <div className="border border-[#1A1A1A] bg-[#000000] px-4 py-3 text-xs text-[#777777]">
+            {emptyMessage}
+          </div>
+        </div>
+      </section>
+    )
+  }
 
   return (
     <section
       onMouseLeave={() => setCardExpanded(false)}
       className={`relative ${cardExpanded ? 'z-30' : 'z-10'}`}
     >
-      <div className="mx-auto mb-3 flex max-w-[1680px] items-end justify-between px-4 sm:px-8 lg:px-12">
-        <div className="flex items-baseline gap-2.5">
-          <h2 className="font-display text-lg font-bold tracking-tight text-white sm:text-xl lg:text-[22px]">
+      <div className="mx-auto mb-3 flex max-w-[1680px] items-center justify-between gap-3 px-4 sm:items-end sm:px-8 lg:px-12">
+        <div className="flex min-w-0 items-baseline gap-2">
+          <h2 className="truncate font-display text-lg font-bold tracking-tight text-white sm:text-xl lg:text-[22px]">
             {title}
           </h2>
-          <span className="text-xs font-medium text-[#666666]">{items.length}</span>
+          <span className="shrink-0 text-xs font-medium text-[#666666]">{items.length}</span>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex shrink-0 items-center gap-3">
+          {showViewMore && (
+            <button
+              type="button"
+              onClick={onViewMore}
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap border border-[#242424] bg-[#000000] px-2.5 py-1 text-[11px] font-semibold text-[#CCCCCC] transition-colors hover:border-[#FF2A2A] hover:text-white"
+            >
+              <span>View All ({items.length})</span>
+              <ArrowRight className="h-3 w-3 shrink-0 text-[#FF2A2A]" />
+            </button>
+          )}
+
           {pageCount > 1 && (
-            <div className="flex items-center gap-1" aria-hidden="true">
+            <div className="hidden items-center gap-1 sm:flex" aria-hidden="true">
               {Array.from({ length: Math.min(pageCount, 8) }).map((_, idx) => (
                 <span
                   key={idx}
@@ -108,7 +150,7 @@ export function CarouselRow({
           onScroll={syncScrollMetrics}
           className="no-scrollbar flex gap-3 overflow-x-auto px-4 pt-3 pb-44 -mb-44 sm:px-8 lg:px-12"
         >
-          {items.map((item) => (
+          {visibleItems.map((item) => (
             <ArchiveCard
               key={item.id}
               item={item}
@@ -116,10 +158,23 @@ export function CarouselRow({
               onEditNote={onEditNote}
               onPinToHero={onPinToHero}
               onToggleFavorite={onToggleFavorite}
+              onToggleComfort={onToggleComfort}
               onLongPress={onLongPress}
               onHoverStateChange={setCardExpanded}
             />
           ))}
+
+          {hasOverflow && onViewMore && (
+            <button
+              type="button"
+              onClick={onViewMore}
+              className="flex w-[156px] shrink-0 aspect-[2/3] flex-col items-center justify-center gap-2 border border-[#1A1A1A] bg-[#050505] p-4 text-center transition-colors hover:border-[#FF2A2A] hover:bg-[#0D0505] sm:w-[172px] md:w-[220px] md:aspect-video"
+            >
+              <ArrowRight className="h-5 w-5 text-[#FF2A2A]" />
+              <span className="font-display text-sm font-bold text-white">View All</span>
+              <span className="font-mono text-[11px] text-[#888888]">{items.length} titles</span>
+            </button>
+          )}
         </div>
       </div>
     </section>

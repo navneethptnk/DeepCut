@@ -4,6 +4,7 @@ import {
   isIndustryCategory,
   normalizeLanguageCode,
 } from '../utils/languages'
+import { upgradeArtworkUrl } from '../utils/mediaAspect'
 import {
   CURATED_ANIME_CATALOG,
   CURATED_CINEMA_CATALOG,
@@ -15,9 +16,59 @@ const TMDB_IMG_BASE = 'https://image.tmdb.org/t/p'
 const TVMAZE_BASE_URL = 'https://api.tvmaze.com'
 const ANILIST_URL = 'https://graphql.anilist.co'
 const RAWG_BASE_URL = 'https://api.rawg.io/api'
+const WIKIDATA_API_URL = 'https://www.wikidata.org/w/api.php'
 
 const DISMISSED_STORAGE_KEY = 'deepcut.rapidbackfill.dismissed.v1'
-const POSTER_CACHE_STORAGE_KEY = 'deepcut.rapidbackfill.posterCache.v1'
+const POSTER_CACHE_STORAGE_KEY = 'deepcut.rapidbackfill.posterCache.v2'
+
+const LANGUAGE_TO_WIKIDATA_QID = {
+  en: 'Q1860',
+  hi: 'Q1568',
+  te: 'Q8097',
+  ta: 'Q5885',
+  ml: 'Q36236',
+  kn: 'Q33673',
+  ko: 'Q9176',
+  ja: 'Q5287',
+  es: 'Q1321',
+  fr: 'Q150',
+}
+
+const WIKIDATA_GENRE_QIDS = {
+  Q130232: 'Drama',
+  Q157443: 'Comedy',
+  Q1146335: 'Comedy',
+  Q853614: 'Comedy',
+  Q2004225: 'Comedy',
+  Q24925: 'Sci-Fi',
+  Q471839: 'Sci-Fi',
+  Q200092: 'Horror',
+  Q959790: 'Crime',
+  Q188473: 'Action',
+  Q319221: 'Adventure',
+  Q1054574: 'Romance',
+  Q132311: 'Fantasy',
+  Q2484376: 'Thriller',
+  Q1200678: 'Mystery',
+  Q202866: 'Animation',
+  Q1361932: 'Family',
+  Q93204: 'Documentary',
+}
+
+const GENRE_TO_WIKIDATA_STATEMENT = {
+  Comedy: 'haswbstatement:P136=Q157443|P136=Q1146335',
+  'Crime & Thriller': 'haswbstatement:P136=Q959790|P136=Q2484376|P136=Q1200678',
+  'Sci-Fi': 'haswbstatement:P136=Q24925|P136=Q471839',
+  Action: 'haswbstatement:P136=Q188473',
+  Drama: 'haswbstatement:P136=Q130232',
+  Thriller: 'haswbstatement:P136=Q2484376',
+  Crime: 'haswbstatement:P136=Q959790',
+  Mystery: 'haswbstatement:P136=Q1200678',
+  Horror: 'haswbstatement:P136=Q200092',
+  Romance: 'haswbstatement:P136=Q1054574',
+  Adventure: 'haswbstatement:P136=Q319221',
+  Fantasy: 'haswbstatement:P136=Q132311',
+}
 
 const TMDB_GENRE_IDS = {
   28: 'Action',
@@ -69,13 +120,22 @@ const RAWG_FILTER_PARAMS = {
 }
 
 const STEAM_FILTER_QUERIES = {
-  'For You': ['action adventure', 'rpg', 'story rich'],
-  'All-Time Hits': ['top rated', 'classic', 'masterpiece'],
-  'Open World': ['open world', 'sandbox'],
-  'RPG & Soulslike': ['souls', 'role playing', 'rpg'],
-  'Story-Driven': ['narrative', 'story rich'],
-  'Action & FPS': ['shooter', 'fps', 'action'],
-  Indie: ['indie', 'roguelike', 'metroidvania'],
+  'For You': [
+    'action adventure',
+    'rpg',
+    'story rich',
+    'open world',
+    'survival',
+    'strategy',
+    'co-op',
+    'shooter',
+  ],
+  'All-Time Hits': ['top rated', 'classic', 'masterpiece', 'award', 'remastered', 'definitive'],
+  'Open World': ['open world', 'sandbox', 'exploration', 'crafting'],
+  'RPG & Soulslike': ['souls', 'role playing', 'rpg', 'jrpg', 'dark fantasy'],
+  'Story-Driven': ['narrative', 'story rich', 'detective', 'cinematic'],
+  'Action & FPS': ['shooter', 'fps', 'action', 'tactical'],
+  Indie: ['indie', 'roguelike', 'metroidvania', 'pixel art'],
 }
 
 const TASTE_DELTAS = {
@@ -87,6 +147,7 @@ const TASTE_DELTAS = {
 }
 
 let inMemoryPosterCache = null
+const wikidataQueryCache = new Map()
 
 function safeStorageGet(key) {
   try {
@@ -119,14 +180,14 @@ function savePosterCache(cache) {
   inMemoryPosterCache = cache
   try {
     const entries = Object.entries(cache)
-    const trimmed = entries.length > 250 ? Object.fromEntries(entries.slice(-250)) : cache
+    const trimmed = entries.length > 600 ? Object.fromEntries(entries.slice(-600)) : cache
     safeStorageSet(POSTER_CACHE_STORAGE_KEY, JSON.stringify(trimmed))
   } catch {
     // Ignore quota errors
   }
 }
 
-export function normalizeTitleKey(title) {
+function normalizeTitleKey(title) {
   return String(title || '')
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '')
@@ -148,9 +209,18 @@ function getItemIdentityKeys(item) {
   if (item.externalId !== undefined && item.externalId !== null && item.externalId !== '') {
     keys.push(`ext:${source}:${mediaType}:${String(item.externalId)}`)
     keys.push(`ext:${mediaType}:${String(item.externalId)}`)
-    if (source === 'tmdb' || source === 'anilist' || source === 'steam' || source === 'rawg') {
+    if (
+      source === 'tmdb' ||
+      source === 'anilist' ||
+      source === 'steam' ||
+      source === 'rawg' ||
+      source === 'imdb-public'
+    ) {
       keys.push(`ext:${source}:${String(item.externalId)}`)
     }
+  }
+  if (item.imdbId) {
+    keys.push(`imdb:${String(item.imdbId)}`)
   }
   const titleNorm = normalizeTitleKey(item.title)
   const year = String(item.releaseYear || '').trim()
@@ -178,9 +248,11 @@ export function getDismissedCount() {
   return list.filter((entry) => typeof entry === 'string' && entry.startsWith('item:')).length || list.length
 }
 
-export function dismissBackfillTitle(item) {
+function dismissBackfillTitle(item) {
   const current = new Set(readDismissedList())
-  current.add(`item:${item.uid || `${item.mediaType}-${normalizeTitleKey(item.title)}-${item.releaseYear}`}`)
+  current.add(
+    `item:${item.uid || `${item.mediaType}-${normalizeTitleKey(item.title)}-${item.releaseYear}`}`
+  )
   for (const key of getItemIdentityKeys(item)) {
     current.add(key)
   }
@@ -238,13 +310,13 @@ export function isItemExcluded(item, exclusionIndex, sessionSeenKeys, sessionAct
   return false
 }
 
-export function markSessionSeen(session, item) {
+function markSessionSeen(session, item) {
   for (const key of getItemIdentityKeys(item)) {
     session.seenKeys.add(key)
   }
 }
 
-export function markSessionActed(session, item) {
+function markSessionActed(session, item) {
   for (const key of getItemIdentityKeys(item)) {
     session.actedKeys.add(key)
   }
@@ -253,6 +325,7 @@ export function markSessionActed(session, item) {
 export function resetSessionFilterFeed(session) {
   session.seenKeys.clear()
   session.cursors = {}
+  session.langOffsets = {}
 }
 
 export function createTasteSession() {
@@ -265,8 +338,10 @@ export function createTasteSession() {
     seenKeys: new Set(),
     actedKeys: new Set(),
     relatedQueue: [],
+    recentLikes: [],
     tappedCount: 0,
     cursors: {},
+    langOffsets: {},
   }
 }
 
@@ -287,7 +362,9 @@ export function getBackfillFilters(section, preferredLanguages = []) {
     .map((code) => {
       const normalized = normalizeLanguageCode(code)
       const industry = getIndustryForLanguage(normalized)
-      return industry ? { id: industry, label: industry, kind: 'industry', languageCode: normalized } : null
+      return industry
+        ? { id: industry, label: industry, kind: 'industry', languageCode: normalized }
+        : null
     })
     .filter(Boolean)
 
@@ -295,11 +372,12 @@ export function getBackfillFilters(section, preferredLanguages = []) {
     { id: 'For You', label: 'For You', kind: 'vibe' },
     { id: 'All-Time Hits', label: 'All-Time Hits', kind: 'vibe' },
     ...industryChips,
+    { id: 'Movies', label: 'Movies', kind: 'type' },
+    { id: 'TV Shows', label: 'TV Shows', kind: 'type' },
+    { id: 'Anime', label: 'Anime', kind: 'type' },
     { id: '2010s', label: '2010s', kind: 'era' },
     { id: '2000s', label: '2000s', kind: 'era' },
     { id: '90s & Classics', label: '90s & Classics', kind: 'era' },
-    { id: 'TV Shows', label: 'TV Shows', kind: 'type' },
-    { id: 'Anime', label: 'Anime', kind: 'type' },
     { id: 'Comedy', label: 'Comedy', kind: 'genre' },
     { id: 'Crime & Thriller', label: 'Crime & Thriller', kind: 'genre' },
     { id: 'Sci-Fi', label: 'Sci-Fi', kind: 'genre' },
@@ -313,7 +391,7 @@ function resolveApiKeys(settings) {
   }
 }
 
-async function fetchJsonWithTimeout(url, timeoutMs = 8000, options = {}) {
+async function fetchJsonWithTimeout(url, timeoutMs = 8500, options = {}) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
@@ -330,15 +408,15 @@ function bumpMapWeight(map, key, delta) {
   map.set(key, (map.get(key) || 0) + delta)
 }
 
-export function scoreCandidateWithProfile(item, session, preferredLanguages = []) {
+function scoreCandidateWithProfile(item, session, preferredLanguages = []) {
   let score = (item.popularity || 50) * 0.15
 
   if (item._fromRelated) {
-    score += 18
+    score += 22
   }
 
   for (const genre of item.genres || []) {
-    score += (session.genreWeights.get(genre.toLowerCase()) || 0) * 2.4
+    score += (session.genreWeights.get(genre.toLowerCase()) || 0) * 2.5
   }
 
   const decade = getDecadeBucket(item.releaseYear)
@@ -347,19 +425,19 @@ export function scoreCandidateWithProfile(item, session, preferredLanguages = []
   }
 
   if (item.mediaType) {
-    score += (session.mediaTypeWeights.get(item.mediaType) || 0) * 1.4
+    score += (session.mediaTypeWeights.get(item.mediaType) || 0) * 1.8
   }
 
   if (item.originalLanguage) {
     score += (session.languageWeights.get(item.originalLanguage) || 0) * 2.2
     const langIdx = preferredLanguages.indexOf(item.originalLanguage)
     if (langIdx >= 0) {
-      score += Math.max(0, 3 - langIdx * 0.4)
+      score += Math.max(0, 3 - langIdx * 0.35)
     }
   }
 
   if (item.source) {
-    score += (session.sourceWeights.get(item.source) || 0) * 0.5
+    score += (session.sourceWeights.get(item.source) || 0) * 0.4
   }
 
   return score
@@ -372,8 +450,9 @@ function mapTmdbItem(entry, mediaTypeFallback) {
   const genres = Array.isArray(entry.genre_ids)
     ? entry.genre_ids.map((id) => TMDB_GENRE_IDS[id]).filter(Boolean).slice(0, 4)
     : []
-  const posterUrl = entry.poster_path ? `${TMDB_IMG_BASE}/w500${entry.poster_path}` : null
-  const backdropUrl = entry.backdrop_path ? `${TMDB_IMG_BASE}/w780${entry.backdrop_path}` : posterUrl
+  const posterUrl = entry.poster_path ? `${TMDB_IMG_BASE}/w780${entry.poster_path}` : null
+  const backdropCardUrl = entry.backdrop_path ? `${TMDB_IMG_BASE}/w1280${entry.backdrop_path}` : null
+  const backdropHeroUrl = entry.backdrop_path ? `${TMDB_IMG_BASE}/original${entry.backdrop_path}` : null
 
   return {
     uid: `tmdb-${mediaType}-${entry.id}`,
@@ -387,13 +466,16 @@ function mapTmdbItem(entry, mediaTypeFallback) {
     overview: entry.overview || '',
     posterUrl,
     fallbackPosterUrl: posterUrl,
-    backdropCardUrl: backdropUrl,
-    backdropHeroUrl: entry.backdrop_path ? `${TMDB_IMG_BASE}/original${entry.backdrop_path}` : backdropUrl,
+    backdropCardUrl,
+    backdropHeroUrl,
     tmdbRating:
       typeof entry.vote_average === 'number' && entry.vote_average > 0
         ? Number(entry.vote_average.toFixed(1))
         : null,
-    popularity: typeof entry.popularity === 'number' ? Math.min(100, entry.popularity * 0.5 + (entry.vote_average || 6) * 5) : 70,
+    popularity:
+      typeof entry.popularity === 'number'
+        ? Math.min(100, entry.popularity * 0.5 + (entry.vote_average || 6) * 5)
+        : 70,
     isAnime: false,
   }
 }
@@ -409,7 +491,7 @@ function mapAniListItem(entry) {
   const mediaType = entry.format === 'MOVIE' ? 'movie' : 'tv'
   const title = entry.title?.english || entry.title?.romaji || 'Untitled'
   const posterUrl = entry.coverImage?.extraLarge || entry.coverImage?.large || null
-  const backdropUrl = entry.bannerImage || posterUrl
+  const backdropUrl = entry.bannerImage || null
   const cleanDesc = (entry.description || '')
     .replace(/<[^>]+>/g, ' ')
     .replace(/\(Source:[^)]+\)\s*$/i, '')
@@ -445,7 +527,8 @@ function mapAniListItem(entry) {
 
 function mapSteamGame(appId, title, extra = {}) {
   const verticalArt = `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/library_600x900_2x.jpg`
-  const landscapeArt = `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg`
+  const landscapeArt = `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/capsule_616x353.jpg`
+  const headerFallback = `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg`
   const heroArt = `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/library_hero.jpg`
   return {
     uid: `steam-game-${appId}`,
@@ -461,7 +544,7 @@ function mapSteamGame(appId, title, extra = {}) {
     posterUrl: verticalArt,
     fallbackPosterUrl: landscapeArt,
     backdropCardUrl: landscapeArt,
-    backdropHeroUrl: heroArt,
+    backdropHeroUrl: heroArt || headerFallback,
     popularity: extra.popularity || 80,
   }
 }
@@ -502,11 +585,9 @@ function matchesCinemaFilter(item, filter, preferredLanguages = []) {
     return Boolean(item.isAnime || item.source === 'anilist' || (item.genres || []).includes('Anime'))
   }
 
-  // Strictly enforce preferredLanguages for all non-Anime cinema filters
   if (preferredLanguages.length > 0 && !preferredLanguages.includes(item.originalLanguage)) {
     return false
   }
-  // Keep Anime strictly separate outside Anime chip
   if (item.isAnime || item.source === 'anilist' || isTmdbEntryAnime(item)) {
     return false
   }
@@ -521,6 +602,7 @@ function matchesCinemaFilter(item, filter, preferredLanguages = []) {
   if (filter === '2010s') return year >= 2010 && year <= 2019
   if (filter === '2000s') return year >= 2000 && year <= 2009
   if (filter === '90s & Classics') return year > 0 && year < 2000
+  if (filter === 'Movies') return item.mediaType === 'movie'
   if (filter === 'TV Shows') return item.mediaType === 'tv'
 
   const genresLower = (item.genres || []).map((g) => g.toLowerCase())
@@ -567,7 +649,6 @@ function buildTmdbDiscoverParams(filter, mediaType, langCode, page) {
     sort_by: filter === 'All-Time Hits' ? 'vote_average.desc' : 'popularity.desc',
   })
 
-  // Keep live-action Japanese Cinema distinct from Anime
   if (langCode === 'ja') {
     params.set('without_genres', '16')
   }
@@ -593,6 +674,31 @@ function buildTmdbDiscoverParams(filter, mediaType, langCode, page) {
   return params.toString()
 }
 
+function getTargetLanguagesForFilter(filter, preferredLanguages) {
+  if (isIndustryCategory(filter)) {
+    const matched = Object.values(CINEMA_LANGUAGES).find((entry) => entry.industry === filter)
+    if (matched) return [matched.code]
+  }
+  return preferredLanguages
+}
+
+function interleaveByLanguage(perLangBuckets, session) {
+  const ordered = [...perLangBuckets].sort(
+    (a, b) =>
+      (session.languageWeights.get(b.langCode) || 0) -
+      (session.languageWeights.get(a.langCode) || 0)
+  )
+
+  const interleaved = []
+  const maxLen = Math.max(0, ...ordered.map((b) => b.items.length))
+  for (let i = 0; i < maxLen; i += 1) {
+    for (const bucket of ordered) {
+      if (bucket.items[i]) interleaved.push(bucket.items[i])
+    }
+  }
+  return interleaved
+}
+
 async function fetchTmdbBalancedDiscover({
   apiKey,
   filter,
@@ -600,34 +706,49 @@ async function fetchTmdbBalancedDiscover({
   page,
   session,
 }) {
-  let targetLanguages = preferredLanguages
-  if (isIndustryCategory(filter)) {
-    const matched = Object.values(CINEMA_LANGUAGES).find((entry) => entry.industry === filter)
-    if (matched) targetLanguages = [matched.code]
-  }
-  if (targetLanguages.length === 0) return []
+  const targetLanguages = getTargetLanguagesForFilter(filter, preferredLanguages)
+  if (targetLanguages.length === 0) return { items: [], hasMore: false }
+
+  const tvWeight = session.mediaTypeWeights.get('tv') || 0
+  const movieWeight = session.mediaTypeWeights.get('movie') || 0
+  const preferTvInMix = tvWeight > movieWeight
 
   const includeMovies = filter !== 'TV Shows'
-  const includeTv = filter === 'TV Shows' || filter === 'For You' || filter === 'All-Time Hits' || filter === 'Comedy' || filter === 'Crime & Thriller' || filter === 'Sci-Fi' || isIndustryCategory(filter)
+  const includeTv =
+    filter === 'TV Shows' ||
+    filter === 'For You' ||
+    filter === 'All-Time Hits' ||
+    filter === 'Comedy' ||
+    filter === 'Crime & Thriller' ||
+    filter === 'Sci-Fi' ||
+    isIndustryCategory(filter) ||
+    preferTvInMix
 
+  let anyMore = false
   const perLangBatches = await Promise.all(
     targetLanguages.map(async (langCode) => {
       const requests = []
-      if (includeMovies) {
+      if (includeMovies && filter !== 'TV Shows') {
         requests.push(
           fetchJsonWithTimeout(
             `${TMDB_BASE_URL}/discover/movie?api_key=${encodeURIComponent(apiKey)}&${buildTmdbDiscoverParams(filter, 'movie', langCode, page)}`
           )
-            .then((d) => (d.results || []).map((r) => mapTmdbItem(r, 'movie')))
+            .then((d) => {
+              if ((d.total_pages || 1) > page) anyMore = true
+              return (d.results || []).map((r) => mapTmdbItem(r, 'movie'))
+            })
             .catch(() => [])
         )
       }
-      if (includeTv) {
+      if (includeTv && filter !== 'Movies') {
         requests.push(
           fetchJsonWithTimeout(
             `${TMDB_BASE_URL}/discover/tv?api_key=${encodeURIComponent(apiKey)}&${buildTmdbDiscoverParams(filter, 'tv', langCode, page)}`
           )
-            .then((d) => (d.results || []).map((r) => mapTmdbItem(r, 'tv')))
+            .then((d) => {
+              if ((d.total_pages || 1) > page) anyMore = true
+              return (d.results || []).map((r) => mapTmdbItem(r, 'tv'))
+            })
             .catch(() => [])
         )
       }
@@ -635,32 +756,28 @@ async function fetchTmdbBalancedDiscover({
       const combined = chunks
         .flat()
         .filter((item) => item.posterUrl && matchesCinemaFilter(item, filter, preferredLanguages))
-      combined.sort((a, b) => scoreCandidateWithProfile(b, session, preferredLanguages) - scoreCandidateWithProfile(a, session, preferredLanguages))
+      combined.sort(
+        (a, b) =>
+          scoreCandidateWithProfile(b, session, preferredLanguages) -
+          scoreCandidateWithProfile(a, session, preferredLanguages)
+      )
       return { langCode, items: combined }
     })
   )
 
-  // Order languages gently by taste weight while interleaving round-robin so every language surfaces
-  perLangBatches.sort(
-    (a, b) =>
-      (session.languageWeights.get(b.langCode) || 0) -
-      (session.languageWeights.get(a.langCode) || 0)
-  )
-
-  const interleaved = []
-  const maxLen = Math.max(0, ...perLangBatches.map((b) => b.items.length))
-  for (let i = 0; i < maxLen; i += 1) {
-    for (const bucket of perLangBatches) {
-      if (bucket.items[i]) interleaved.push(bucket.items[i])
-    }
+  return {
+    items: interleaveByLanguage(perLangBatches, session),
+    hasMore: anyMore,
   }
-  return interleaved
 }
 
 async function fetchAniListBatch(page = 1) {
   const graphqlQuery = `
     query ($page: Int) {
       Page(page: $page, perPage: 24) {
+        pageInfo {
+          hasNextPage
+        }
         media(type: ANIME, sort: POPULARITY_DESC, isAdult: false) {
           id
           format
@@ -693,12 +810,16 @@ async function fetchAniListBatch(page = 1) {
       body: JSON.stringify({ query: graphqlQuery, variables: { page } }),
       signal: controller.signal,
     })
-    if (!response.ok) return []
+    if (!response.ok) return { items: [], hasMore: false }
     const payload = await response.json()
-    const items = Array.isArray(payload?.data?.Page?.media) ? payload.data.Page.media : []
-    return items.map(mapAniListItem).filter((item) => Boolean(item.posterUrl))
+    const pageData = payload?.data?.Page
+    const items = Array.isArray(pageData?.media) ? pageData.media : []
+    return {
+      items: items.map(mapAniListItem).filter((item) => Boolean(item.posterUrl)),
+      hasMore: Boolean(pageData?.pageInfo?.hasNextPage),
+    }
   } catch {
-    return []
+    return { items: [], hasMore: false }
   } finally {
     clearTimeout(timer)
   }
@@ -707,15 +828,15 @@ async function fetchAniListBatch(page = 1) {
 async function fetchTvMazeBatch(page = 0, preferredLanguages = []) {
   try {
     const data = await fetchJsonWithTimeout(`${TVMAZE_BASE_URL}/shows?page=${page}`, 8000)
-    if (!Array.isArray(data)) return []
-    return data
+    if (!Array.isArray(data)) return { items: [], hasMore: false }
+    const filtered = data
       .filter((show) => {
         if (!show.image?.original && !show.image?.medium) return false
         const lang = normalizeLanguageCode(show.language)
         return preferredLanguages.length === 0 || preferredLanguages.includes(lang)
       })
       .sort((a, b) => (b.weight || 0) - (a.weight || 0))
-      .slice(0, 60)
+      .slice(0, 50)
       .map((show) => ({
         uid: `tvmaze-tv-${show.id}`,
         source: 'tvmaze',
@@ -728,39 +849,107 @@ async function fetchTvMazeBatch(page = 0, preferredLanguages = []) {
         overview: (show.summary || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
         posterUrl: show.image?.original || show.image?.medium,
         fallbackPosterUrl: show.image?.medium || show.image?.original,
-        backdropCardUrl: show.image?.original || show.image?.medium,
-        backdropHeroUrl: show.image?.original || show.image?.medium,
+        backdropCardUrl: null,
+        backdropHeroUrl: null,
         tmdbRating:
           typeof show.rating?.average === 'number' ? Number(show.rating.average.toFixed(1)) : null,
         popularity: show.weight ? Math.min(100, show.weight) : 70,
         isAnime: false,
       }))
+    return { items: filtered, hasMore: data.length >= 200 }
   } catch {
-    return []
+    return { items: [], hasMore: false }
   }
+}
+
+async function resolveImdbImageHit(title, imdbId, year) {
+  const cleanTitle = String(title || '').trim()
+  const targetNorm = normalizeTitleKey(cleanTitle)
+  const candidatesToTry = []
+  if (!imdbId && year) {
+    candidatesToTry.push(`${cleanTitle} ${year}`)
+  }
+  candidatesToTry.push(cleanTitle)
+  const withoutColon = cleanTitle.split(':')[0].trim()
+  if (withoutColon && withoutColon.length >= 4 && withoutColon !== cleanTitle) {
+    candidatesToTry.push(withoutColon)
+  }
+
+  for (const queryTerm of candidatesToTry) {
+    const slug = queryTerm
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+    const firstChar = slug[0]
+    if (!firstChar || !/[a-z0-9]/.test(firstChar)) continue
+
+    try {
+      const data = await fetchJsonWithTimeout(
+        `/api/imdb/suggestion/${firstChar}/${encodeURIComponent(slug)}.json`,
+        5000
+      )
+      const list = Array.isArray(data?.d) ? data.d : []
+      const hit =
+        (imdbId ? list.find((x) => x.id === imdbId && x.i?.imageUrl) : null) ||
+        (year
+          ? list.find(
+              (x) =>
+                x.i?.imageUrl &&
+                normalizeTitleKey(x.l) === targetNorm &&
+                Math.abs(Number(x.y || 0) - Number(year)) <= 1
+            )
+          : null) ||
+        list.find(
+          (x) =>
+            x.i?.imageUrl &&
+            ['movie', 'tvSeries', 'tvMiniSeries', 'tvMovie'].includes(x.qid) &&
+            normalizeTitleKey(x.l) === targetNorm
+        ) ||
+        (year
+          ? list.find(
+              (x) =>
+                x.i?.imageUrl &&
+                ['movie', 'tvSeries', 'tvMiniSeries'].includes(x.qid) &&
+                String(x.y) === String(year) &&
+                normalizeTitleKey(x.l).startsWith(targetNorm)
+            )
+          : null)
+
+      if (hit?.i?.imageUrl) {
+        return hit
+      }
+    } catch {
+      // Try next title variant
+    }
+  }
+  return null
 }
 
 async function resolveZeroKeyCinemaPoster(entry) {
   const cache = loadPosterCache()
-  const cacheKey = `${entry.mediaType}:${normalizeTitleKey(entry.title)}:${entry.releaseYear}`
+  const cacheKey = entry.imdbId
+    ? `imdb:${entry.imdbId}`
+    : `${entry.mediaType}:${normalizeTitleKey(entry.title)}:${entry.releaseYear}`
+
   if (cache[cacheKey]?.posterUrl) {
     return {
       ...entry,
-      uid: cache[cacheKey].uid || `curated-${entry.mediaType}-${normalizeTitleKey(entry.title)}`,
-      source: cache[cacheKey].source || 'imdb-public',
-      externalId: cache[cacheKey].externalId || entry.title,
-      posterUrl: cache[cacheKey].posterUrl,
+      uid: cache[cacheKey].uid || entry.uid || `curated-${entry.mediaType}-${normalizeTitleKey(entry.title)}`,
+      source: cache[cacheKey].source || entry.source || 'imdb-public',
+      externalId: cache[cacheKey].externalId || entry.imdbId || entry.title,
+      posterUrl: upgradeArtworkUrl(cache[cacheKey].posterUrl, 'poster'),
       fallbackPosterUrl: cache[cacheKey].fallbackPosterUrl || cache[cacheKey].posterUrl,
-      backdropCardUrl: cache[cacheKey].posterUrl,
-      backdropHeroUrl: cache[cacheKey].posterUrl,
+      backdropCardUrl: cache[cacheKey].backdropCardUrl || null,
+      backdropHeroUrl: cache[cacheKey].backdropHeroUrl || null,
     }
   }
 
-  if (entry.mediaType === 'tv') {
+  // For English TV shows without pre-resolved IMDb hit, check TVMaze first (no 404 lookup spam on regional serials)
+  if (entry.mediaType === 'tv' && !entry.imdbId) {
     try {
       const shows = await fetchJsonWithTimeout(
         `${TVMAZE_BASE_URL}/search/shows?q=${encodeURIComponent(entry.title)}`,
-        5500
+        5000
       )
       const hit = Array.isArray(shows)
         ? shows.find((s) => s.show?.image?.original || s.show?.image?.medium)?.show
@@ -773,65 +962,268 @@ async function resolveZeroKeyCinemaPoster(entry) {
           externalId: hit.id,
           posterUrl,
           fallbackPosterUrl: hit.image?.medium || posterUrl,
+          backdropCardUrl: null,
+          backdropHeroUrl: null,
         }
         cache[cacheKey] = resolved
         savePosterCache(cache)
-        return {
-          ...entry,
-          ...resolved,
-          backdropCardUrl: posterUrl,
-          backdropHeroUrl: posterUrl,
-        }
+        return { ...entry, ...resolved }
       }
     } catch {
       // Fall through to IMDb public suggestion lookup
     }
   }
 
-  const slug = entry.title
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-  const firstChar = slug[0]
-  if (!firstChar || !/[a-z0-9]/.test(firstChar)) return null
+  const hit = await resolveImdbImageHit(entry.title, entry.imdbId, entry.releaseYear)
+  if (!hit?.i?.imageUrl) return null
+
+  const rawImg = hit.i.imageUrl
+  const w = Number(hit.i.width || 0)
+  const h = Number(hit.i.height || 0)
+  const isLandscape = w > 0 && h > 0 && w > h * 1.15
+  const sizedPoster = upgradeArtworkUrl(rawImg, 'poster')
+  const imdbId = /^tt\d+$/i.test(String(hit.id || '')) ? hit.id : ''
+  const cardImg = isLandscape
+    ? upgradeArtworkUrl(rawImg, 'card')
+    : imdbId
+      ? `https://images.metahub.space/background/medium/${imdbId}/img`
+      : null
+  const heroImg = isLandscape
+    ? upgradeArtworkUrl(rawImg, 'hero')
+    : imdbId
+      ? `https://images.metahub.space/background/large/${imdbId}/img`
+      : null
+
+  const resolved = {
+    uid: `imdb-${entry.mediaType}-${hit.id}`,
+    source: 'imdb-public',
+    externalId: hit.id,
+    posterUrl: sizedPoster,
+    fallbackPosterUrl: rawImg,
+    backdropCardUrl: cardImg,
+    backdropHeroUrl: heroImg,
+  }
+  cache[cacheKey] = resolved
+  savePosterCache(cache)
+
+  return {
+    ...entry,
+    ...resolved,
+  }
+}
+
+async function fetchWikidataPage({ langCode, mediaKind = 'movie', genreFilter = '', offset = 0 }) {
+  const langQid = LANGUAGE_TO_WIKIDATA_QID[langCode]
+  if (!langQid) return { items: [], totalHits: 0, hasMore: false }
+
+  const typeClause =
+    mediaKind === 'tv'
+      ? 'haswbstatement:P31=Q5398426|P31=Q1259759'
+      : 'haswbstatement:P31=Q11424'
+  const genreClause = GENRE_TO_WIKIDATA_STATEMENT[genreFilter] || ''
+  const srsearch = [typeClause, `haswbstatement:P364=${langQid}`, 'haswbstatement:P345', genreClause]
+    .filter(Boolean)
+    .join(' ')
+
+  const cacheKey = `${srsearch}::${offset}`
+  if (wikidataQueryCache.has(cacheKey)) {
+    return wikidataQueryCache.get(cacheKey)
+  }
+
+  const searchUrl = `${WIKIDATA_API_URL}?action=query&list=search&srsearch=${encodeURIComponent(
+    srsearch
+  )}&srlimit=24&sroffset=${offset}&srsort=incoming_links_desc&format=json&origin=*`
 
   try {
-    const data = await fetchJsonWithTimeout(
-      `/api/imdb/suggestion/${firstChar}/${encodeURIComponent(slug)}.json`,
-      5500
-    )
-    const list = Array.isArray(data?.d) ? data.d : []
-    const year = String(entry.releaseYear || '').trim()
-    const hit =
-      list.find((x) => x.i?.imageUrl && year && String(x.y) === year) ||
-      list.find((x) => x.i?.imageUrl && ['movie', 'tvSeries', 'tvMiniSeries'].includes(x.qid)) ||
-      list.find((x) => x.i?.imageUrl)
-
-    if (!hit?.i?.imageUrl) return null
-    const rawImg = hit.i.imageUrl
-    const sizedImg = rawImg.includes('._V1_.jpg')
-      ? rawImg.replace('._V1_.jpg', '._V1_UX500_.jpg')
-      : rawImg
-
-    const resolved = {
-      uid: `imdb-${entry.mediaType}-${hit.id}`,
-      source: 'imdb-public',
-      externalId: hit.id,
-      posterUrl: sizedImg,
-      fallbackPosterUrl: rawImg,
+    const searchData = await fetchJsonWithTimeout(searchUrl, 8500)
+    const searchHits = Array.isArray(searchData?.query?.search) ? searchData.query.search : []
+    const totalHits = Number(searchData?.query?.searchinfo?.totalhits || 0)
+    const ids = searchHits.map((x) => x.title).filter(Boolean)
+    if (ids.length === 0) {
+      const emptyRes = { items: [], totalHits, hasMore: false }
+      wikidataQueryCache.set(cacheKey, emptyRes)
+      return emptyRes
     }
-    cache[cacheKey] = resolved
-    savePosterCache(cache)
 
-    return {
-      ...entry,
-      ...resolved,
-      backdropCardUrl: rawImg,
-      backdropHeroUrl: rawImg,
+    const entUrl = `${WIKIDATA_API_URL}?action=wbgetentities&ids=${encodeURIComponent(
+      ids.join('|')
+    )}&props=labels|claims|sitelinks&format=json&origin=*`
+    const entData = await fetchJsonWithTimeout(entUrl, 8500)
+    const entities = entData?.entities || {}
+
+    const rawEntries = []
+    for (let i = 0; i < ids.length; i += 1) {
+      const qid = ids[i]
+      const ent = entities[qid]
+      if (!ent) continue
+      const claims = ent.claims || {}
+      const imdbId = claims.P345?.[0]?.mainsnak?.datavalue?.value || ''
+      if (!imdbId || !/^tt\d+$/.test(imdbId)) continue
+
+      const wikiTitle = ent.sitelinks?.enwiki?.title?.replace(/\s*\([^)]*\)$/, '').trim()
+      const origTitle = claims.P1476?.[0]?.mainsnak?.datavalue?.value?.text
+      const title =
+        ent.labels?.en?.value ||
+        ent.labels?.['en-gb']?.value ||
+        ent.labels?.['en-us']?.value ||
+        wikiTitle ||
+        origTitle ||
+        ''
+      if (!title) continue
+
+      const pubTime = claims.P577?.[0]?.mainsnak?.datavalue?.value?.time || ''
+      const yearMatch = pubTime.match(/\+?(\d{4})/)
+      const releaseYear = yearMatch ? yearMatch[1] : ''
+
+      const genres = []
+      for (const claim of claims.P136 || []) {
+        const gQid = claim?.mainsnak?.datavalue?.value?.id
+        const mapped = gQid ? WIKIDATA_GENRE_QIDS[gQid] : null
+        if (mapped && !genres.includes(mapped)) genres.push(mapped)
+        if (genres.length >= 4) break
+      }
+
+      // Skip pure documentaries on mainstream Cinema feeds unless user explicitly wants them
+      if (genres.includes('Documentary') && genres.length === 1) continue
+
+      const isAnime = langCode === 'ja' && genres.includes('Animation')
+      rawEntries.push({
+        uid: `imdb-${mediaKind}-${imdbId}`,
+        source: 'imdb-public',
+        externalId: imdbId,
+        imdbId,
+        wikidataId: qid,
+        mediaType: mediaKind,
+        originalLanguage: langCode,
+        title,
+        releaseYear,
+        genres: genres.length > 0 ? genres : mediaKind === 'tv' ? ['Drama'] : ['Drama'],
+        popularity: Math.max(45, 92 - offset * 0.1 - i * 0.8),
+        isAnime,
+      })
     }
+
+    const result = {
+      items: rawEntries,
+      totalHits,
+      hasMore: offset + ids.length < totalHits,
+    }
+    wikidataQueryCache.set(cacheKey, result)
+    return result
   } catch {
-    return null
+    return { items: [], totalHits: 0, hasMore: false }
+  }
+}
+
+async function fetchWikidataZeroKeyBalanced({
+  filter,
+  preferredLanguages,
+  session,
+  exclusionIndex,
+  targetCount = 24,
+}) {
+  const targetLanguages = getTargetLanguagesForFilter(filter, preferredLanguages)
+  if (targetLanguages.length === 0) return { items: [], hasMore: false }
+
+  const tvWeight = session.mediaTypeWeights.get('tv') || 0
+  const movieWeight = session.mediaTypeWeights.get('movie') || 0
+  const preferTvInMix = tvWeight > movieWeight + 1
+
+  // Pick top liked genre to softly weave adaptive suggestions on 'For You'
+  let topAdaptiveGenre = ''
+  if (filter === 'For You' && session.genreWeights.size > 0) {
+    const sortedGenres = Array.from(session.genreWeights.entries())
+      .filter(([, w]) => w > 1.5)
+      .sort((a, b) => b[1] - a[1])
+    const topName = sortedGenres[0]?.[0] || ''
+    const matchedKey = Object.keys(GENRE_TO_WIKIDATA_STATEMENT).find(
+      (k) => k.toLowerCase() === topName
+    )
+    if (matchedKey) topAdaptiveGenre = matchedKey
+  }
+
+  let anyMore = false
+  const perLangResolved = await Promise.all(
+    targetLanguages.map(async (langCode) => {
+      const wantTv =
+        filter === 'TV Shows' ||
+        ((filter === 'For You' || isIndustryCategory(filter)) &&
+          !session.cursors[`wd:${langCode}:tvExhausted`] &&
+          ((session.cursors[`${langCode}:mixTick`] || 0) % (preferTvInMix ? 2 : 3) === 1))
+
+      const mediaKind = filter === 'Movies' ? 'movie' : wantTv ? 'tv' : 'movie'
+      session.cursors[`${langCode}:mixTick`] = (session.cursors[`${langCode}:mixTick`] || 0) + 1
+
+      const genreKey =
+        GENRE_TO_WIKIDATA_STATEMENT[filter]
+          ? filter
+          : topAdaptiveGenre && (session.cursors[`${langCode}:mixTick`] || 0) % 2 === 0
+            ? topAdaptiveGenre
+            : ''
+
+      const offsetKey = `wd:${langCode}:${mediaKind}:${genreKey || 'all'}`
+      const offset = session.langOffsets[offsetKey] || 0
+      session.langOffsets[offsetKey] = offset + 24
+
+      let pageRes = await fetchWikidataPage({
+        langCode,
+        mediaKind,
+        genreFilter: genreKey,
+        offset,
+      })
+
+      if (mediaKind === 'tv' && !pageRes.hasMore) {
+        session.cursors[`wd:${langCode}:tvExhausted`] = 1
+      }
+      if (pageRes.hasMore) anyMore = true
+
+      // Keep industry/mixed feeds endless using movies whenever TV series list finishes or is sparse
+      if (
+        mediaKind === 'tv' &&
+        (!pageRes.hasMore || pageRes.items.length < 8) &&
+        filter !== 'TV Shows'
+      ) {
+        const fallbackOffsetKey = `wd:${langCode}:movie:${genreKey || 'all'}`
+        const fallbackOffset = session.langOffsets[fallbackOffsetKey] || 0
+        session.langOffsets[fallbackOffsetKey] = fallbackOffset + 24
+        const movieRes = await fetchWikidataPage({
+          langCode,
+          mediaKind: 'movie',
+          genreFilter: genreKey,
+          offset: fallbackOffset,
+        })
+        if (movieRes.hasMore) anyMore = true
+        pageRes = {
+          items: [...pageRes.items, ...movieRes.items],
+          totalHits: movieRes.totalHits,
+          hasMore: pageRes.hasMore || movieRes.hasMore,
+        }
+      }
+
+      // Filter candidates BEFORE resolving posters so we don't waste poster lookups on already-archived titles
+      const candidates = pageRes.items.filter(
+        (entry) =>
+          matchesCinemaFilter(entry, filter, preferredLanguages) &&
+          !isItemExcluded(entry, exclusionIndex, session.seenKeys, session.actedKeys)
+      )
+
+      const maxToResolve = Math.max(8, Math.ceil(targetCount / targetLanguages.length) + 6)
+      const resolved = await Promise.all(
+        candidates.slice(0, maxToResolve).map(resolveZeroKeyCinemaPoster)
+      )
+      const valid = resolved.filter(Boolean)
+      valid.sort(
+        (a, b) =>
+          scoreCandidateWithProfile(b, session, preferredLanguages) -
+          scoreCandidateWithProfile(a, session, preferredLanguages)
+      )
+      return { langCode, items: valid }
+    })
+  )
+
+  return {
+    items: interleaveByLanguage(perLangResolved, session),
+    hasMore: anyMore,
   }
 }
 
@@ -854,7 +1246,7 @@ async function fetchRelatedRecommendations(item, settings, section, preferredLan
     }
 
     const itemGenres = new Set((item.genres || []).map((g) => g.toLowerCase()))
-    const curatedMatches = CURATED_GAMES_CATALOG.filter(
+    return CURATED_GAMES_CATALOG.filter(
       (g) =>
         normalizeTitleKey(g.title) !== normalizeTitleKey(item.title) &&
         g.genres.some((genre) => itemGenres.has(genre.toLowerCase()))
@@ -864,7 +1256,6 @@ async function fetchRelatedRecommendations(item, settings, section, preferredLan
         ...mapSteamGame(g.steamAppId, g.title, g),
         _fromRelated: true,
       }))
-    return curatedMatches
   }
 
   // Cinema Anime recommendations via AniList
@@ -916,7 +1307,7 @@ async function fetchRelatedRecommendations(item, settings, section, preferredLan
     }
   }
 
-  // Keyed TMDB recommendations + genre discover
+  // Keyed TMDB recommendations + genre discover (movies & TV shows)
   if (tmdbApiKey && item.source === 'tmdb' && item.externalId) {
     const endpoint = item.mediaType === 'tv' ? 'tv' : 'movie'
     try {
@@ -936,7 +1327,6 @@ async function fetchRelatedRecommendations(item, settings, section, preferredLan
 
       if (recs.length >= 4) return recs.slice(0, 10)
 
-      // Supplement with same-language, same-genre TMDB discover
       const genreId = TMDB_NAME_TO_GENRE_ID[item.genres?.[0]]
       if (genreId && item.originalLanguage) {
         const discUrl = `${TMDB_BASE_URL}/discover/${endpoint}?api_key=${encodeURIComponent(
@@ -954,7 +1344,8 @@ async function fetchRelatedRecommendations(item, settings, section, preferredLan
     }
   }
 
-  // Zero-key cinema similarity matching from curated catalog
+  // Zero-key cinema & TV show adaptive related recommendations:
+  // 1) Curated matches (same language + genre + favoring same mediaType)
   const itemGenres = new Set((item.genres || []).map((g) => g.toLowerCase()))
   const matchingCurated = CURATED_CINEMA_CATALOG.filter((entry) => {
     if (normalizeTitleKey(entry.title) === normalizeTitleKey(item.title)) return false
@@ -963,11 +1354,38 @@ async function fetchRelatedRecommendations(item, settings, section, preferredLan
     }
     const sameLang = entry.originalLanguage === item.originalLanguage
     const sharedGenre = entry.genres.some((g) => itemGenres.has(g.toLowerCase()))
-    return sameLang && sharedGenre
-  }).slice(0, 6)
+    const sameKind = entry.mediaType === item.mediaType
+    return sameLang && (sharedGenre || sameKind)
+  })
+    .sort((a, b) => Number(b.mediaType === item.mediaType) - Number(a.mediaType === item.mediaType))
+    .slice(0, 4)
 
-  const resolved = await Promise.all(matchingCurated.map(resolveZeroKeyCinemaPoster))
-  return resolved.filter(Boolean).map((x) => ({ ...x, _fromRelated: true }))
+  const resolvedCurated = (await Promise.all(matchingCurated.map(resolveZeroKeyCinemaPoster))).filter(
+    Boolean
+  )
+
+  // 2) Live Wikidata genre + language + mediaType recommendations so related queue never dries up
+  const langCode = item.originalLanguage || preferredLanguages[0] || 'en'
+  const matchedGenreKey =
+    (item.genres || []).find((g) => Boolean(GENRE_TO_WIKIDATA_STATEMENT[g])) || ''
+  const wdRes = await fetchWikidataPage({
+    langCode,
+    mediaKind: item.mediaType === 'tv' ? 'tv' : 'movie',
+    genreFilter: matchedGenreKey,
+    offset: Math.floor(Math.random() * 2) * 24,
+  })
+  const wdCandidates = wdRes.items
+    .filter(
+      (c) =>
+        normalizeTitleKey(c.title) !== normalizeTitleKey(item.title) &&
+        !isTmdbEntryAnime(c)
+    )
+    .slice(0, 6)
+  const resolvedWd = (await Promise.all(wdCandidates.map(resolveZeroKeyCinemaPoster))).filter(Boolean)
+
+  return [...resolvedCurated, ...resolvedWd]
+    .slice(0, 10)
+    .map((x) => ({ ...x, _fromRelated: true }))
 }
 
 export async function recordBackfillInteraction({
@@ -993,7 +1411,7 @@ export async function recordBackfillInteraction({
   }
 
   if (item.mediaType) {
-    bumpMapWeight(session.mediaTypeWeights, item.mediaType, delta * 0.6)
+    bumpMapWeight(session.mediaTypeWeights, item.mediaType, delta * 0.9)
   }
 
   if (item.originalLanguage) {
@@ -1009,6 +1427,7 @@ export async function recordBackfillInteraction({
   }
 
   if (action === 'perfect' || action === 'go_for_it') {
+    session.recentLikes = [item, ...(session.recentLikes || [])].slice(0, 6)
     fetchRelatedRecommendations(item, settings, section, preferredLanguages)
       .then((relatedItems) => {
         if (Array.isArray(relatedItems) && relatedItems.length > 0) {
@@ -1030,61 +1449,87 @@ export async function fetchBackfillBatch({
 }) {
   const { tmdbApiKey, rawgApiKey } = resolveApiKeys(settings)
   const cursorKey = `${section}:${filter}:${preferredLanguages.join(',')}`
-  const currentPage = (session.cursors[cursorKey] || 0) + 1
-  session.cursors[cursorKey] = currentPage
+  const localSeen = new Set()
+  const uniqueBatch = []
+  let moreAvailable = true
 
-  let pool = []
+  const collectCandidates = (candidates) => {
+    const relatedPool = candidates.filter((item) => item._fromRelated)
+    const regularPool = candidates.filter((item) => !item._fromRelated)
+    relatedPool.sort(
+      (a, b) =>
+        scoreCandidateWithProfile(b, session, preferredLanguages) -
+        scoreCandidateWithProfile(a, session, preferredLanguages)
+    )
+    const orderedPool = [...relatedPool, ...regularPool]
 
-  // Pull pending adaptive related items first (they are only added on "Load More" / new batches so visible cards never jump)
+    for (const candidate of orderedPool) {
+      if (!candidate || (!candidate.posterUrl && !candidate.backdropCardUrl)) continue
+      if (isItemExcluded(candidate, exclusionIndex, session.seenKeys, session.actedKeys)) continue
+      const keys = getItemIdentityKeys(candidate)
+      if (keys.some((k) => localSeen.has(k))) continue
+      for (const k of keys) localSeen.add(k)
+      markSessionSeen(session, candidate)
+      uniqueBatch.push(candidate)
+      if (uniqueBatch.length >= batchSize) break
+    }
+  }
+
+  // Drain pending adaptive related suggestions first (appended below scroll fold)
   if (session.relatedQueue.length > 0) {
     const validRelated = session.relatedQueue.filter((item) => {
       if (section === 'games') return item.mediaType === 'game' && matchesGamesFilter(item, filter)
       return item.mediaType !== 'game' && matchesCinemaFilter(item, filter, preferredLanguages)
     })
     session.relatedQueue = session.relatedQueue.filter((item) => !validRelated.includes(item))
-    pool.push(...validRelated)
+    collectCandidates(validRelated)
   }
 
-  if (section === 'games') {
-    if (rawgApiKey) {
-      try {
-        const cfg = RAWG_FILTER_PARAMS[filter] || RAWG_FILTER_PARAMS['For You']
-        const params = new URLSearchParams({
-          key: rawgApiKey,
-          platforms: '4,187,18,1,186',
-          page_size: '24',
-          page: String(currentPage),
-          ordering: cfg.ordering,
-        })
-        if (cfg.genres) params.set('genres', cfg.genres)
-        if (cfg.tags) params.set('tags', cfg.tags)
+  // Pull up to 3 provider passes per batch so skipped/archived/missing-poster items never truncate a feed
+  for (let pass = 0; pass < 3 && uniqueBatch.length < batchSize && moreAvailable; pass += 1) {
+    const currentPage = (session.cursors[cursorKey] || 0) + 1
+    session.cursors[cursorKey] = currentPage
+    const pool = []
+    let passHasMore = false
 
-        const data = await fetchJsonWithTimeout(`${RAWG_BASE_URL}/games?${params.toString()}`, 8000)
-        const rawgItems = (data.results || [])
-          .filter((g) => g.background_image)
-          .map(mapRawgGame)
-        pool.push(...rawgItems)
-      } catch {
-        // Fall through to curated + Steam pipeline
+    if (section === 'games') {
+      if (rawgApiKey) {
+        try {
+          const cfg = RAWG_FILTER_PARAMS[filter] || RAWG_FILTER_PARAMS['For You']
+          const params = new URLSearchParams({
+            key: rawgApiKey,
+            platforms: '4,187,18,1,186',
+            page_size: '24',
+            page: String(currentPage),
+            ordering: cfg.ordering,
+          })
+          if (cfg.genres) params.set('genres', cfg.genres)
+          if (cfg.tags) params.set('tags', cfg.tags)
+
+          const data = await fetchJsonWithTimeout(`${RAWG_BASE_URL}/games?${params.toString()}`, 8000)
+          const rawgItems = (data.results || [])
+            .filter((g) => g.background_image)
+            .map(mapRawgGame)
+          pool.push(...rawgItems)
+          if (data.next) passHasMore = true
+        } catch {
+          // Fall through to Steam pipeline
+        }
       }
-    }
 
-    // Curated Steam-backed iconic games (sorted by live taste profile)
-    if (currentPage <= 3) {
-      const curatedGames = CURATED_GAMES_CATALOG.map((g) =>
-        mapSteamGame(g.steamAppId, g.title, g)
-      )
-        .filter((g) => matchesGamesFilter(g, filter))
-        .sort(
-          (a, b) =>
-            scoreCandidateWithProfile(b, session, preferredLanguages) -
-            scoreCandidateWithProfile(a, session, preferredLanguages)
+      if (currentPage <= 2) {
+        const curatedGames = CURATED_GAMES_CATALOG.map((g) =>
+          mapSteamGame(g.steamAppId, g.title, g)
         )
-      pool.push(...curatedGames)
-    }
+          .filter((g) => matchesGamesFilter(g, filter))
+          .sort(
+            (a, b) =>
+              scoreCandidateWithProfile(b, session, preferredLanguages) -
+              scoreCandidateWithProfile(a, session, preferredLanguages)
+          )
+        pool.push(...curatedGames)
+      }
 
-    // Live Steam search for deeper infinite scrolling
-    if (pool.length < batchSize + 6 || currentPage > 1) {
       const queries = STEAM_FILTER_QUERIES[filter] || STEAM_FILTER_QUERIES['For You']
       const term = queries[(currentPage - 1) % queries.length]
       try {
@@ -1093,7 +1538,7 @@ export async function fetchBackfillBatch({
           6000
         )
         const steamItems = (steamData?.items || [])
-          .slice(0, 18)
+          .slice(0, 24)
           .map((entry) =>
             mapSteamGame(entry.id, entry.name || 'Untitled', {
               genres: filter === 'For You' || filter === 'All-Time Hits' ? ['Action'] : [filter],
@@ -1101,114 +1546,114 @@ export async function fetchBackfillBatch({
             })
           )
         pool.push(...steamItems)
+        if (steamItems.length > 0 || currentPage < queries.length) passHasMore = true
       } catch {
         // Ignore Steam lookup failure
       }
-    }
-  } else if (filter === 'Anime') {
-    const aniListItems = await fetchAniListBatch(currentPage)
-    pool.push(...aniListItems)
+    } else if (filter === 'Anime') {
+      const aniRes = await fetchAniListBatch(currentPage)
+      pool.push(...aniRes.items)
+      if (aniRes.hasMore) passHasMore = true
 
-    if (currentPage === 1 && pool.length < batchSize) {
-      const curatedAnime = await Promise.all(
-        CURATED_ANIME_CATALOG.map(resolveZeroKeyCinemaPoster)
-      )
-      pool.push(
-        ...curatedAnime.filter(Boolean).map((item) => ({
-          ...item,
-          source: 'anilist',
-          isAnime: true,
-        }))
-      )
-    }
-  } else {
-    // Cinema discovery strictly scoped to preferredLanguages
-    if (tmdbApiKey) {
-      const tmdbItems = await fetchTmdbBalancedDiscover({
-        apiKey: tmdbApiKey,
-        filter,
-        preferredLanguages,
-        page: currentPage,
-        session,
-      })
-      pool.push(...tmdbItems)
-    }
+      if (currentPage === 1 && pool.length < batchSize) {
+        const curatedAnime = await Promise.all(
+          CURATED_ANIME_CATALOG.map(resolveZeroKeyCinemaPoster)
+        )
+        pool.push(
+          ...curatedAnime.filter(Boolean).map((item) => ({
+            ...item,
+            source: 'anilist',
+            isAnime: true,
+          }))
+        )
+      }
+    } else {
+      // 1. Keyed TMDB balanced multi-language discovery (when TMDB key configured)
+      if (tmdbApiKey) {
+        const tmdbRes = await fetchTmdbBalancedDiscover({
+          apiKey: tmdbApiKey,
+          filter,
+          preferredLanguages,
+          page: currentPage,
+          session,
+        })
+        pool.push(...tmdbRes.items)
+        if (tmdbRes.hasMore) passHasMore = true
+      }
 
-    // Zero-key / supplemental curated catalog resolved via IMDb public suggestion & TVMaze
-    if (!tmdbApiKey || pool.length < batchSize) {
-      const matchingCurated = CURATED_CINEMA_CATALOG.filter(
-        (entry) =>
-          matchesCinemaFilter(entry, filter, preferredLanguages) &&
-          !isItemExcluded(entry, exclusionIndex, session.seenKeys, session.actedKeys)
-      )
+      // 2. Curated instant-hits seed on Page 1 (always prioritized first so recognizable classics lead)
+      if (currentPage === 1) {
+        const matchingCurated = CURATED_CINEMA_CATALOG.filter(
+          (entry) =>
+            matchesCinemaFilter(entry, filter, preferredLanguages) &&
+            !isItemExcluded(entry, exclusionIndex, session.seenKeys, session.actedKeys)
+        )
 
-      matchingCurated.sort(
-        (a, b) =>
-          scoreCandidateWithProfile(b, session, preferredLanguages) -
-          scoreCandidateWithProfile(a, session, preferredLanguages)
-      )
+        matchingCurated.sort(
+          (a, b) =>
+            scoreCandidateWithProfile(b, session, preferredLanguages) -
+            scoreCandidateWithProfile(a, session, preferredLanguages)
+        )
 
-      // Balance curated items across preferred languages when multiple languages are chosen
-      const balancedCurated = []
-      if (preferredLanguages.length > 1 && !isIndustryCategory(filter)) {
-        const byLang = new Map()
-        for (const lang of preferredLanguages) byLang.set(lang, [])
-        for (const item of matchingCurated) {
-          if (byLang.has(item.originalLanguage)) byLang.get(item.originalLanguage).push(item)
-        }
-        const buckets = Array.from(byLang.values())
-        const maxLen = Math.max(0, ...buckets.map((b) => b.length))
-        for (let i = 0; i < maxLen; i += 1) {
-          for (const bucket of buckets) {
-            if (bucket[i]) balancedCurated.push(bucket[i])
+        const targetLangs = getTargetLanguagesForFilter(filter, preferredLanguages)
+        const balancedCurated = []
+        if (targetLangs.length > 1) {
+          const byLang = new Map()
+          for (const lang of targetLangs) byLang.set(lang, [])
+          for (const item of matchingCurated) {
+            if (byLang.has(item.originalLanguage)) byLang.get(item.originalLanguage).push(item)
           }
+          const buckets = Array.from(byLang.values())
+          const maxLen = Math.max(0, ...buckets.map((b) => b.length))
+          for (let i = 0; i < maxLen; i += 1) {
+            for (const bucket of buckets) {
+              if (bucket[i]) balancedCurated.push(bucket[i])
+            }
+          }
+        } else {
+          balancedCurated.push(...matchingCurated)
         }
-      } else {
-        balancedCurated.push(...matchingCurated)
+
+        const resolvedCurated = await Promise.all(
+          balancedCurated.slice(0, batchSize).map(resolveZeroKeyCinemaPoster)
+        )
+        pool.push(...resolvedCurated.filter(Boolean))
       }
 
-      const sliceToResolve = balancedCurated.slice(0, batchSize + 8)
-      const resolvedCurated = await Promise.all(sliceToResolve.map(resolveZeroKeyCinemaPoster))
-      pool.push(...resolvedCurated.filter(Boolean))
+      // 3. Endless Wikidata + IMDb/TVMaze multi-language discovery (movies + TV shows)
+      if (!tmdbApiKey || pool.length < batchSize) {
+        const wdRes = await fetchWikidataZeroKeyBalanced({
+          filter,
+          preferredLanguages,
+          session,
+          exclusionIndex,
+          targetCount: batchSize - Math.min(batchSize, pool.length) + 12,
+        })
+        pool.push(...wdRes.items)
+        if (wdRes.hasMore) passHasMore = true
 
-      // Also pull TVMaze live catalog for deeper scrolling / TV Shows filter
-      if (pool.length < batchSize || filter === 'TV Shows') {
-        const tvMazeItems = await fetchTvMazeBatch(currentPage - 1, preferredLanguages)
-        pool.push(...tvMazeItems.filter((item) => matchesCinemaFilter(item, filter, preferredLanguages)))
+        // Supplement TV Shows / For You with TVMaze English live index when English is active
+        const targetLangs = getTargetLanguagesForFilter(filter, preferredLanguages)
+        if (
+          targetLangs.includes('en') &&
+          (filter === 'TV Shows' || filter === 'For You' || filter === 'Hollywood') &&
+          pool.length < batchSize
+        ) {
+          const tvMazeRes = await fetchTvMazeBatch(currentPage - 1, targetLangs)
+          pool.push(
+            ...tvMazeRes.items.filter((item) => matchesCinemaFilter(item, filter, preferredLanguages))
+          )
+          if (tvMazeRes.hasMore) passHasMore = true
+        }
       }
     }
-  }
 
-  // Deduplicate, enforce valid posterUrl, rank by adaptive profile, and take batchSize
-  const uniqueBatch = []
-  const localSeen = new Set()
-
-  // Keep interleaved language balance intact while promoting adaptive related hits in the new batch
-  const relatedPool = pool.filter((item) => item._fromRelated)
-  const regularPool = pool.filter((item) => !item._fromRelated)
-  relatedPool.sort(
-    (a, b) =>
-      scoreCandidateWithProfile(b, session, preferredLanguages) -
-      scoreCandidateWithProfile(a, session, preferredLanguages)
-  )
-  const orderedPool = [...relatedPool, ...regularPool]
-
-  for (const candidate of orderedPool) {
-    if (!candidate.posterUrl) continue
-    if (isItemExcluded(candidate, exclusionIndex, session.seenKeys, session.actedKeys)) continue
-    const keys = getItemIdentityKeys(candidate)
-    if (keys.some((k) => localSeen.has(k))) continue
-    for (const k of keys) localSeen.add(k)
-    uniqueBatch.push(candidate)
-    if (uniqueBatch.length >= batchSize) break
-  }
-
-  for (const chosen of uniqueBatch) {
-    markSessionSeen(session, chosen)
+    collectCandidates(pool)
+    moreAvailable = passHasMore
   }
 
   return {
     items: uniqueBatch,
-    hasMore: uniqueBatch.length > 0 && (Boolean(tmdbApiKey) || section === 'games' || filter === 'Anime' || currentPage < 6),
+    hasMore: moreAvailable,
   }
 }

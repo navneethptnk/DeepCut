@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
+  ArrowDown,
+  ArrowUp,
   Check,
   CloudUpload,
   Download,
@@ -16,7 +18,10 @@ import {
   X,
   Zap,
 } from 'lucide-react'
-import { readLegacyLocalBackup } from '../services/archiveRepository'
+import {
+  normalizeLandingShelves,
+  readLegacyLocalBackup,
+} from '../services/archiveRepository'
 import { LANGUAGE_OPTIONS, normalizeLanguageCode } from '../utils/languages'
 
 const EASE = [0.22, 1, 0.36, 1]
@@ -28,6 +33,7 @@ export function SettingsModal({
   archiveCount,
   gamesCount,
   bucketCount = 0,
+  availableSpotlightCategories = [],
   onSaveSettings,
   onExportBackup,
   onImportBackup,
@@ -63,6 +69,12 @@ export function SettingsModal({
         ? rawPreferredLanguages.map(normalizeLanguageCode).filter(Boolean)
         : [],
     [rawPreferredLanguages]
+  )
+
+  const rawLandingShelves = settings?.landingShelves
+  const landingShelves = useMemo(
+    () => normalizeLandingShelves(rawLandingShelves),
+    [rawLandingShelves]
   )
 
   const legacyBackup = useMemo(() => readLegacyLocalBackup(), [])
@@ -179,6 +191,56 @@ export function SettingsModal({
     }
   }
 
+  const handleUpdateShelves = async (nextShelves) => {
+    if (busyAction) return
+    const normalized = normalizeLandingShelves(nextShelves)
+    setBusyAction('shelves')
+    try {
+      await onSaveSettings({
+        ...settings,
+        landingShelves: normalized,
+      })
+      notify('Landing shelves updated.')
+    } catch (err) {
+      notify(err?.message || 'Could not save shelf preferences.', 'error')
+    } finally {
+      setBusyAction('')
+    }
+  }
+
+  const handleToggleShelfEnabled = (shelfId) => {
+    const enabledCount = landingShelves.filter((s) => s.enabled).length
+    const target = landingShelves.find((s) => s.id === shelfId)
+    if (target?.enabled && enabledCount <= 1) {
+      notify('Keep at least 1 shelf enabled on your landing page.', 'error')
+      return
+    }
+    const next = landingShelves.map((s) => (s.id === shelfId ? { ...s, enabled: !s.enabled } : s))
+    handleUpdateShelves(next)
+  }
+
+  const handleMoveShelf = (index, direction) => {
+    const targetIdx = index + direction
+    if (targetIdx < 0 || targetIdx >= landingShelves.length) return
+    const next = [...landingShelves]
+    const [moved] = next.splice(index, 1)
+    next.splice(targetIdx, 0, moved)
+    handleUpdateShelves(next)
+  }
+
+  const handleHallOfFameModeChange = (mode) => {
+    const next = landingShelves.map((s) => (s.id === 'hall_of_fame' ? { ...s, mode } : s))
+    handleUpdateShelves(next)
+  }
+
+  const handleSpotlightChange = (value) => {
+    const spotlightCategory = value === '__recent__' ? null : value
+    const next = landingShelves.map((s) =>
+      s.id === 'recent' ? { ...s, spotlightCategory } : s
+    )
+    handleUpdateShelves(next)
+  }
+
   return (
     <motion.div
       initial={{ opacity: 0 }}
@@ -211,9 +273,10 @@ export function SettingsModal({
           </button>
         </div>
 
-        <div className="flex border-b border-[#1A1A1A] px-5">
+        <div className="no-scrollbar flex overflow-x-auto border-b border-[#1A1A1A] px-5">
           {[
             { id: 'account', label: 'Account' },
+            { id: 'shelves', label: 'Landing Shelves' },
             { id: 'api', label: 'API Keys' },
             { id: 'backup', label: `Backup (${totalVaultCount})` },
           ].map((item) => (
@@ -221,7 +284,7 @@ export function SettingsModal({
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`border-b-2 px-3 py-2.5 text-xs font-semibold ${
+              className={`shrink-0 border-b-2 px-3 py-2.5 text-xs font-semibold ${
                 tab === item.id
                   ? 'border-[#FF2A2A] text-white'
                   : 'border-transparent text-[#666666] hover:text-white'
@@ -335,6 +398,132 @@ export function SettingsModal({
                 <span>DeepCut v1.0</span>
                 <span>Synced via Supabase RLS</span>
               </div>
+            </div>
+          ) : tab === 'shelves' ? (
+            <div className="space-y-3">
+              <p className="text-[11px] leading-relaxed text-[#888888]">
+                Customize your landing page shelves (2–3 shelves, up to 15 titles each). Applies
+                live across Cinema and Games.
+              </p>
+
+              {landingShelves.map((shelf, index) => {
+                const title =
+                  shelf.id === 'comfort'
+                    ? isGames
+                      ? 'Comfort & Replayables'
+                      : 'Comfort Space'
+                    : shelf.id === 'hall_of_fame'
+                      ? 'Hall of Fame'
+                      : isGames
+                        ? 'Recently Played'
+                        : 'Recently Logged'
+
+                const enabledCount = landingShelves.filter((s) => s.enabled).length
+                const disableOff = shelf.enabled && enabledCount <= 1
+
+                return (
+                  <div
+                    key={shelf.id}
+                    className={`border p-3.5 transition-colors ${
+                      shelf.enabled
+                        ? 'border-[#242424] bg-[#000000]'
+                        : 'border-[#141414] bg-[#050505] opacity-70'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono text-[10px] text-[#666666]">
+                          0{index + 1}
+                        </span>
+                        <p className="truncate text-xs font-bold text-white">{title}</p>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={index === 0 || busyAction === 'shelves'}
+                          onClick={() => handleMoveShelf(index, -1)}
+                          aria-label={`Move ${title} up`}
+                          className="flex h-7 w-7 items-center justify-center border border-[#242424] bg-[#000000] text-[#CCCCCC] hover:border-[#FF2A2A] hover:text-white disabled:opacity-30"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={index === landingShelves.length - 1 || busyAction === 'shelves'}
+                          onClick={() => handleMoveShelf(index, 1)}
+                          aria-label={`Move ${title} down`}
+                          className="flex h-7 w-7 items-center justify-center border border-[#242424] bg-[#000000] text-[#CCCCCC] hover:border-[#FF2A2A] hover:text-white disabled:opacity-30"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={disableOff || busyAction === 'shelves'}
+                          onClick={() => handleToggleShelfEnabled(shelf.id)}
+                          aria-pressed={shelf.enabled}
+                          className={`border px-2.5 py-1 text-[11px] font-bold transition-colors disabled:opacity-40 ${
+                            shelf.enabled
+                              ? 'border-[#FF2A2A] bg-[#140505] text-white'
+                              : 'border-[#242424] bg-[#000000] text-[#777777] hover:text-white'
+                          }`}
+                        >
+                          {shelf.enabled ? 'ON' : 'OFF'}
+                        </button>
+                      </div>
+                    </div>
+
+                    {shelf.id === 'hall_of_fame' && (
+                      <div className="mt-3 grid grid-cols-2 gap-1.5 border-t border-[#141414] pt-2.5">
+                        {[
+                          { id: 'manual_favorites', label: 'Favorites Only' },
+                          { id: 'favorites_or_perfect', label: 'Favorites + Perfect' },
+                        ].map((opt) => {
+                          const active = (shelf.mode || 'favorites_or_perfect') === opt.id
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              disabled={busyAction === 'shelves'}
+                              onClick={() => handleHallOfFameModeChange(opt.id)}
+                              className={`border px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
+                                active
+                                  ? 'border-[#FF2A2A] bg-[#140505] text-white'
+                                  : 'border-[#1A1A1A] bg-[#000000] text-[#888888] hover:text-white'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
+
+                    {shelf.id === 'recent' && (
+                      <div className="mt-3 border-t border-[#141414] pt-2.5">
+                        <label className="mb-1.5 block font-mono text-[10px] tracking-wider text-[#666666] uppercase">
+                          Slot 3 Mode
+                        </label>
+                        <select
+                          value={shelf.spotlightCategory || '__recent__'}
+                          disabled={busyAction === 'shelves'}
+                          onChange={(e) => handleSpotlightChange(e.target.value)}
+                          className="w-full border border-[#242424] bg-[#000000] px-2.5 py-1.5 text-xs font-medium text-white focus:border-[#FF2A2A] focus:outline-none"
+                        >
+                          <option value="__recent__">
+                            {isGames ? 'Recently Played (Default)' : 'Recently Logged (Default)'}
+                          </option>
+                          {availableSpotlightCategories.map((cat) => (
+                            <option key={cat} value={cat}>
+                              Spotlight: {cat}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
             </div>
           ) : tab === 'api' ? (
             <form onSubmit={handleSaveKeys} className="space-y-4">
