@@ -6,6 +6,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  Globe,
   Loader2,
   LogOut,
   RotateCcw,
@@ -13,8 +14,10 @@ import {
   Upload,
   User,
   X,
+  Zap,
 } from 'lucide-react'
 import { readLegacyLocalBackup } from '../services/archiveRepository'
+import { LANGUAGE_OPTIONS, normalizeLanguageCode } from '../utils/languages'
 
 const EASE = [0.22, 1, 0.36, 1]
 
@@ -31,6 +34,7 @@ export function SettingsModal({
   onMigrateLegacyBackup,
   onClearArchive,
   onRestartOnboarding,
+  onLaunchRapidBackfill,
   onSignOut,
   onClose,
 }) {
@@ -49,7 +53,17 @@ export function SettingsModal({
   const [statusMessage, setStatusMessage] = useState(null)
   const [confirmClear, setConfirmClear] = useState(false)
   const [busyAction, setBusyAction] = useState('')
+  const [editingLanguages, setEditingLanguages] = useState(false)
   const fileInputRef = useRef(null)
+
+  const rawPreferredLanguages = settings?.preferredLanguages
+  const preferredLanguages = useMemo(
+    () =>
+      Array.isArray(rawPreferredLanguages)
+        ? rawPreferredLanguages.map(normalizeLanguageCode).filter(Boolean)
+        : [],
+    [rawPreferredLanguages]
+  )
 
   const legacyBackup = useMemo(() => readLegacyLocalBackup(), [])
   const legacyItemCount =
@@ -141,6 +155,26 @@ export function SettingsModal({
       await onSignOut()
     } catch (err) {
       notify(err?.message || 'Could not sign out.', 'error')
+      setBusyAction('')
+    }
+  }
+
+  const handleTogglePreferredLanguage = async (code) => {
+    if (busyAction) return
+    const exists = preferredLanguages.includes(code)
+    const next = exists
+      ? preferredLanguages.filter((c) => c !== code)
+      : [...preferredLanguages, code]
+    setBusyAction('languages')
+    try {
+      await onSaveSettings({
+        ...settings,
+        preferredLanguages: next,
+      })
+      notify('Preferred cinema languages updated.')
+    } catch (err) {
+      notify(err?.message || 'Could not save language preferences.', 'error')
+    } finally {
       setBusyAction('')
     }
   }
@@ -416,6 +450,85 @@ export function SettingsModal({
             </form>
           ) : (
             <div className="space-y-4">
+              {onLaunchRapidBackfill && (
+                <div className="flex items-center justify-between gap-4 border border-[#1A1A1A] bg-[#000000] p-4">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <Zap className="h-3.5 w-3.5 shrink-0 text-[#FF2A2A]" />
+                      <p className="text-xs font-bold text-white">Rapid Backfill</p>
+                    </div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-[#888888]">
+                      Quickly tap through popular movies, shows, anime, and games to populate your
+                      past archive.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose()
+                      onLaunchRapidBackfill()
+                    }}
+                    className="shrink-0 border border-[#FF2A2A] bg-[#E50914] px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#FF2A2A]"
+                  >
+                    Launch
+                  </button>
+                </div>
+              )}
+
+              <div className="border border-[#1A1A1A] bg-[#000000] p-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <Globe className="h-3.5 w-3.5 shrink-0 text-[#888888]" />
+                      <p className="text-xs font-bold text-white">Preferred Languages</p>
+                    </div>
+                    <p className="mt-1 text-[11px] text-[#888888]">
+                      {preferredLanguages.length > 0
+                        ? preferredLanguages
+                            .map(
+                              (code) =>
+                                LANGUAGE_OPTIONS.find((opt) => opt.code === code)?.industry || code
+                            )
+                            .join(' · ')
+                        : 'No cinema languages selected yet'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEditingLanguages((prev) => !prev)}
+                    className="shrink-0 border border-[#242424] bg-[#000000] px-3 py-1.5 text-xs font-semibold text-[#CCCCCC] transition-colors hover:border-[#FF2A2A] hover:text-white"
+                  >
+                    {editingLanguages ? 'Done' : 'Edit'}
+                  </button>
+                </div>
+
+                {editingLanguages && (
+                  <div className="mt-3 grid grid-cols-2 gap-1.5 border-t border-[#1A1A1A] pt-3">
+                    {LANGUAGE_OPTIONS.map((opt) => {
+                      const active = preferredLanguages.includes(opt.code)
+                      return (
+                        <button
+                          key={opt.code}
+                          type="button"
+                          disabled={busyAction === 'languages'}
+                          onClick={() => handleTogglePreferredLanguage(opt.code)}
+                          className={`flex items-center justify-between border px-2.5 py-1.5 text-left text-[11px] font-medium transition-colors ${
+                            active
+                              ? 'border-[#FF2A2A] bg-[#140505] text-white'
+                              : 'border-[#1A1A1A] bg-[#000000] text-[#888888] hover:text-white'
+                          }`}
+                        >
+                          <span className="truncate">
+                            {opt.language} · {opt.industry}
+                          </span>
+                          {active && <Check className="h-3 w-3 shrink-0 text-[#FF2A2A]" />}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <button
                   type="button"

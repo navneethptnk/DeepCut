@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react'
 import { deriveItemCategories } from '../utils/categorizer'
+import { getComfortLabel } from '../utils/ratings'
 import { CinemaImage } from './CinemaImage'
 import { VerdictSelector } from './VerdictSelector'
 
@@ -99,6 +100,7 @@ export function DetailModal({
   }
 
   const isGame = item.mediaType === 'game'
+  const comfortLabel = getComfortLabel(item.mediaType)
   const metaLine = [
     isGame ? 'Game' : item.mediaType === 'tv' ? 'Series' : 'Film',
     item.releaseYear,
@@ -119,7 +121,7 @@ export function DetailModal({
       exit={{ opacity: 0 }}
       transition={{ duration: 0.22, ease: EASE }}
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto overscroll-contain bg-[#000000]/85 px-2.5 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-4 sm:items-center sm:px-6 sm:py-10"
+      className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto overscroll-contain bg-[#000000]/85 px-2.5 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-4 sm:items-center sm:px-6 sm:py-10"
     >
       <motion.div
         initial={{ opacity: 0, y: 14 }}
@@ -202,13 +204,13 @@ export function DetailModal({
               <button
                 type="button"
                 onClick={() => onUpdate(item.id, { isFavorite: !item.isFavorite })}
-                aria-label="Toggle suggestion favorite"
+                aria-label={comfortLabel}
                 className={`flex h-8 w-8 items-center justify-center border transition-colors duration-150 sm:h-9 sm:w-9 ${
                   item.isFavorite
                     ? 'border-rose-500 bg-[#000000] text-rose-400'
                     : 'border-[#2A2A2A] bg-[#000000] text-[#888888] hover:border-[#FF2A2A] hover:text-white'
                 }`}
-                title={item.isFavorite ? 'Remove from Suggestions' : 'Add to Suggestions'}
+                title={comfortLabel}
               >
                 <Heart
                   className={`h-4 w-4 ${item.isFavorite ? 'fill-rose-500 text-rose-500' : ''}`}
@@ -228,6 +230,33 @@ export function DetailModal({
               onChange={handleVerdictChange}
               layoutId={`detail-verdict-${item.id}`}
             />
+
+            <button
+              type="button"
+              aria-pressed={Boolean(item.isFavorite)}
+              onClick={() => onUpdate(item.id, { isFavorite: !item.isFavorite })}
+              className={`mt-3 flex w-full items-center justify-between border px-3.5 py-2.5 text-xs font-semibold transition-colors ${
+                item.isFavorite
+                  ? 'border-[#FF2A2A] bg-[#140505] text-white'
+                  : 'border-[#1A1A1A] bg-[#000000] text-[#CCCCCC] hover:border-[#FF2A2A] hover:text-white'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2">
+                <Heart
+                  className={`h-4 w-4 ${
+                    item.isFavorite ? 'fill-[#FF2A2A] text-[#FF2A2A]' : 'text-[#888888]'
+                  }`}
+                />
+                <span>{comfortLabel}</span>
+              </span>
+              <span
+                className={`font-mono text-[10px] tracking-wider uppercase ${
+                  item.isFavorite ? 'text-[#FF2A2A]' : 'text-[#666666]'
+                }`}
+              >
+                {item.isFavorite ? "Editor's Pick" : 'Special Recognition'}
+              </span>
+            </button>
           </div>
 
           <p className="text-sm leading-relaxed text-[#E0E0E0] sm:text-[15px]">

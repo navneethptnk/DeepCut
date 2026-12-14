@@ -1,3 +1,4 @@
+import { normalizeLanguageCode } from '../utils/languages'
 import { getRatingTier, migrateNumericRatingToTier } from '../utils/ratings'
 import { requireSupabase } from './supabaseClient'
 
@@ -8,6 +9,7 @@ const GAMES_BUCKET_STORAGE_KEY = 'deepcut.games.bucketlist.v1'
 const SETTINGS_STORAGE_KEY = 'deepcut.settings.v1'
 const BUCKET_HIDDEN_KEY = 'deepcut.bucketlist.hidden.v1'
 const ONBOARDING_STORAGE_KEY = 'deepcut.onboarding.completed.v1'
+const RAPID_BACKFILL_KICKSTART_PREFIX = 'deepcut.rapidbackfill.kickstart.v1.'
 
 const VAULT_ENTRIES_TABLE = 'vault_entries'
 const USER_SETTINGS_TABLE = 'user_settings'
@@ -18,6 +20,7 @@ const DEFAULT_SETTINGS = {
   rawgApiKey: '',
   providerMode: 'auto',
   bucketListHidden: false,
+  preferredLanguages: [],
 }
 
 function storageGet(key) {
@@ -62,6 +65,7 @@ export function normalizeItem(item, defaultMediaType = 'movie') {
     source: item.source || (mediaType === 'game' ? 'steam' : 'tmdb'),
     externalId: item.externalId ?? item.id,
     mediaType,
+    originalLanguage: normalizeLanguageCode(item.originalLanguage || item.original_language || ''),
     title: String(item.title || 'Untitled'),
     releaseYear: String(item.releaseYear || ''),
     certification: String(item.certification || '').trim(),
@@ -97,6 +101,7 @@ function mapRowToItem(row) {
       source: row.source,
       externalId: row.external_id,
       mediaType: row.media_type,
+      originalLanguage: row.original_language || '',
       title: row.title,
       releaseYear: row.release_year,
       certification: row.certification,
@@ -136,6 +141,7 @@ function mapItemToRow(section, listType, userId, item) {
         ? String(normalized.externalId)
         : null,
     media_type: normalized.mediaType,
+    original_language: normalized.originalLanguage || '',
     title: normalized.title,
     release_year: normalized.releaseYear,
     certification: normalized.certification,
@@ -166,6 +172,9 @@ function mapSettingsRowToModel(row) {
     rawgApiKey: String(row.rawg_api_key || ''),
     providerMode: ['auto', 'tmdb', 'omdb'].includes(row.provider_mode) ? row.provider_mode : 'auto',
     bucketListHidden: Boolean(row.bucket_list_hidden),
+    preferredLanguages: Array.isArray(row.preferred_languages)
+      ? Array.from(new Set(row.preferred_languages.map(normalizeLanguageCode).filter(Boolean)))
+      : [],
   }
 }
 
@@ -180,6 +189,9 @@ function mapSettingsModelToRow(userId, settings) {
       ? merged.providerMode
       : 'auto',
     bucket_list_hidden: Boolean(merged.bucketListHidden),
+    preferred_languages: Array.isArray(merged.preferredLanguages)
+      ? Array.from(new Set(merged.preferredLanguages.map(normalizeLanguageCode).filter(Boolean)))
+      : [],
   }
 }
 
@@ -429,4 +441,14 @@ export function hasCompletedOnboarding() {
 
 export function markOnboardingCompleted() {
   storageSet(ONBOARDING_STORAGE_KEY, 'true')
+}
+
+export function hasSeenRapidBackfillKickstart(userId) {
+  if (!userId) return false
+  return storageGet(`${RAPID_BACKFILL_KICKSTART_PREFIX}${userId}`) === 'true'
+}
+
+export function markRapidBackfillKickstartSeen(userId) {
+  if (!userId) return
+  storageSet(`${RAPID_BACKFILL_KICKSTART_PREFIX}${userId}`, 'true')
 }

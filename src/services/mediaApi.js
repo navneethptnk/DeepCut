@@ -1,3 +1,5 @@
+import { normalizeLanguageCode } from '../utils/languages'
+
 const TMDB_BASE_URL = 'https://api.themoviedb.org/3'
 const TMDB_IMG_BASE = 'https://image.tmdb.org/t/p'
 const OMDB_BASE_URL = 'https://www.omdbapi.com/'
@@ -34,6 +36,25 @@ const WIKIDATA_GENRE_QIDS = {
   Q93204: 'Documentary',
   Q1146335: 'Comedy',
   Q18450913: 'Comedy',
+}
+
+const WIKIDATA_LANGUAGE_QIDS = {
+  Q1860: 'en',
+  Q1568: 'hi',
+  Q8097: 'te',
+  Q5885: 'ta',
+  Q36236: 'ml',
+  Q33673: 'kn',
+  Q9176: 'ko',
+  Q5287: 'ja',
+  Q1321: 'es',
+  Q150: 'fr',
+  Q188: 'de',
+  Q652: 'it',
+  Q7850: 'zh',
+  Q5146: 'pt',
+  Q7737: 'ru',
+  Q13955: 'ar',
 }
 
 function resolveApiKeys(settings) {
@@ -103,6 +124,7 @@ async function searchTmdbMulti(query, apiKey) {
         source: 'tmdb',
         externalId: entry.id,
         mediaType,
+        originalLanguage: normalizeLanguageCode(entry.original_language),
         title: title || 'Untitled',
         releaseYear: rawDate ? rawDate.slice(0, 4) : '',
         overview: entry.overview || '',
@@ -169,7 +191,7 @@ async function fetchWikidataEntityMetadata(wikidataId, imdbId) {
     }
     if (!targetId) {
       const certFallback = await fetchWikidataCertification(imdbId)
-      return { certification: certFallback, runtimeDisplay: '', genres: [] }
+      return { certification: certFallback, runtimeDisplay: '', genres: [], originalLanguage: '' }
     }
 
     const entityUrl = `${WIKIDATA_API_URL}?action=wbgetentities&ids=${encodeURIComponent(
@@ -198,9 +220,12 @@ async function fetchWikidataEntityMetadata(wikidataId, imdbId) {
       if (genres.length >= 3) break
     }
 
-    return { certification, runtimeDisplay, genres }
+    const langQid = claims.P364?.[0]?.mainsnak?.datavalue?.value?.id
+    const originalLanguage = (langQid && WIKIDATA_LANGUAGE_QIDS[langQid]) || ''
+
+    return { certification, runtimeDisplay, genres, originalLanguage }
   } catch {
-    return { certification: '', runtimeDisplay: '', genres: [] }
+    return { certification: '', runtimeDisplay: '', genres: [], originalLanguage: '' }
   }
 }
 
@@ -231,6 +256,7 @@ async function fetchTmdbDetails(mediaType, id, apiKey) {
     source: 'tmdb',
     externalId: data.id,
     mediaType: endpoint,
+    originalLanguage: normalizeLanguageCode(data.original_language),
     title: title || 'Untitled',
     releaseYear: rawDate ? rawDate.slice(0, 4) : '',
     certification: extractTmdbCertification(data, endpoint),
@@ -305,6 +331,7 @@ async function fetchOmdbDetails(imdbId, apiKey) {
     source: 'omdb',
     externalId: data.imdbID,
     mediaType,
+    originalLanguage: normalizeLanguageCode(data.Language),
     title: data.Title || 'Untitled',
     releaseYear: data.Year ? data.Year.slice(0, 4) : '',
     certification: data.Rated && data.Rated !== 'N/A' ? data.Rated : '',
@@ -433,6 +460,7 @@ async function searchTvMaze(query) {
     source: 'tvmaze',
     externalId: show.id,
     mediaType: 'tv',
+    originalLanguage: normalizeLanguageCode(show.language),
     title: show.name || 'Untitled',
     releaseYear: show.premiered ? show.premiered.slice(0, 4) : '',
     overview: stripHtml(show.summary),
@@ -480,6 +508,7 @@ async function fetchTvMazeDetails(showId) {
     source: 'tvmaze',
     externalId: data.id,
     mediaType: 'tv',
+    originalLanguage: normalizeLanguageCode(data.language),
     title: data.name || 'Untitled',
     releaseYear: data.premiered ? data.premiered.slice(0, 4) : '',
     certification,
@@ -503,6 +532,7 @@ async function searchAniList(query) {
           id
           format
           isAdult
+          countryOfOrigin
           seasonYear
           episodes
           duration
@@ -566,6 +596,12 @@ async function searchAniList(query) {
         source: 'anilist',
         externalId: entry.id,
         mediaType,
+        originalLanguage:
+          entry.countryOfOrigin === 'KR'
+            ? 'ko'
+            : entry.countryOfOrigin === 'CN'
+              ? 'zh'
+              : 'ja',
         title,
         releaseYear: entry.seasonYear ? String(entry.seasonYear) : '',
         certification: entry.isAdult ? '18+' : '',
@@ -673,6 +709,7 @@ export async function fetchTitleDetails(previewItem, settings) {
       source: 'anilist',
       externalId: previewItem.externalId,
       mediaType: previewItem.mediaType || 'tv',
+      originalLanguage: previewItem.originalLanguage || 'ja',
       title: previewItem.title,
       releaseYear: previewItem.releaseYear || '',
       certification: previewItem.certification || '',
@@ -705,6 +742,7 @@ export async function fetchTitleDetails(previewItem, settings) {
       source: 'imdb-public',
       externalId: previewItem.externalId,
       mediaType: previewItem.mediaType || 'movie',
+      originalLanguage: wd.originalLanguage || previewItem.originalLanguage || '',
       title: previewItem.title,
       releaseYear: previewItem.releaseYear || '',
       certification: wd.certification || '',
@@ -723,6 +761,7 @@ export async function fetchTitleDetails(previewItem, settings) {
     source: 'wikipedia',
     externalId: previewItem.externalId,
     mediaType: previewItem.mediaType || 'movie',
+    originalLanguage: previewItem.originalLanguage || '',
     title: previewItem.title,
     releaseYear: previewItem.releaseYear || '',
     certification: '',
@@ -772,6 +811,7 @@ export async function enrichTitleMetadata(draft, settings) {
     return {
       ...draft,
       externalId: draft.externalId || details.externalId,
+      originalLanguage: draft.originalLanguage || details.originalLanguage || '',
       releaseYear: draft.releaseYear || details.releaseYear || '',
       certification: draft.certification || details.certification || '',
       runtimeDisplay: draft.runtimeDisplay || details.runtimeDisplay || '',

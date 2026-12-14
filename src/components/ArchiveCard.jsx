@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { Heart, Info, PenLine, Pin, PinOff } from 'lucide-react'
 import { useIsMobile, useIsTouchDevice } from '../hooks/useIsMobile'
-import { getRatingTier } from '../utils/ratings'
+import { getComfortLabel, getRatingTier } from '../utils/ratings'
 import { CinemaImage } from './CinemaImage'
 
 const EASE = [0.22, 1, 0.36, 1]
@@ -26,6 +26,7 @@ export function ArchiveCard({
   const suppressNextClickRef = useRef(false)
 
   const tier = getRatingTier(item.ratingTier)
+  const comfortLabel = getComfortLabel(item.mediaType)
 
   useEffect(() => {
     return () => {
@@ -236,8 +237,8 @@ export function ArchiveCard({
                           ? 'border-rose-500 bg-[#000000] text-rose-400'
                           : 'border-[#242424] bg-[#000000] text-[#888888] hover:border-[#FF2A2A] hover:text-white'
                       }`}
-                      title={item.isFavorite ? 'Remove from Picks' : 'Add to Picks'}
-                      aria-label="Toggle Picks"
+                      title={item.isFavorite ? `Remove from ${comfortLabel}` : comfortLabel}
+                      aria-label={comfortLabel}
                     >
                       <Heart
                         className={`h-3 w-3 ${
@@ -269,6 +270,30 @@ export function ArchiveCard({
                 >
                   {item.overview}
                 </p>
+
+                <button
+                  type="button"
+                  onClick={() => onToggleFavorite(item)}
+                  className={`mt-2.5 flex w-full items-center justify-between border px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
+                    item.isFavorite
+                      ? 'border-[#FF2A2A] bg-[#140505] text-white'
+                      : 'border-[#1A1A1A] bg-[#000000] text-[#AAAAAA] hover:border-[#FF2A2A] hover:text-white'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Heart
+                      className={`h-3 w-3 ${
+                        item.isFavorite ? 'fill-[#FF2A2A] text-[#FF2A2A]' : ''
+                      }`}
+                    />
+                    <span>{comfortLabel}</span>
+                  </span>
+                  {item.isFavorite && (
+                    <span className="font-mono text-[9px] tracking-wider text-[#FF2A2A] uppercase">
+                      Picked
+                    </span>
+                  )}
+                </button>
               </div>
             </motion.div>
           )}

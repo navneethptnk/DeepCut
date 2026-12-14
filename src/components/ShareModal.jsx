@@ -3,7 +3,10 @@ import { motion } from 'framer-motion'
 import {
   Check,
   Copy,
+  Download,
+  Image as ImageIcon,
   Link2,
+  Loader2,
   Mail,
   MessageCircle,
   MessageSquare,
@@ -13,6 +16,7 @@ import {
   X,
 } from 'lucide-react'
 import { getRatingTier } from '../utils/ratings'
+import { generateShareCardBlob } from '../utils/shareCardImage'
 import {
   buildShareTargets,
   canUseNativeShare,
@@ -25,10 +29,13 @@ const EASE = [0.22, 1, 0.36, 1]
 
 export function ShareModal({ item, onClose, onToast }) {
   const [copiedMode, setCopiedMode] = useState(null)
+  const [cardBusy, setCardBusy] = useState('')
 
   const targets = useMemo(() => buildShareTargets(item), [item])
   const tier = getRatingTier(item.ratingTier)
   const nativeSupported = canUseNativeShare()
+  const typeLabel =
+    item.mediaType === 'game' ? 'Game' : item.mediaType === 'tv' ? 'Series' : 'Film'
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -66,13 +73,74 @@ export function ShareModal({ item, onClose, onToast }) {
     window.open(targets.geminiUrl, '_blank', 'noopener,noreferrer')
   }
 
+  const buildCardFile = async () => {
+    const blob = await generateShareCardBlob(item)
+    const slug = String(item.title || 'deepcut')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+    return {
+      blob,
+      fileName: `deepcut-${slug || 'card'}.png`,
+      file: new File([blob], `deepcut-${slug || 'card'}.png`, { type: 'image/png' }),
+    }
+  }
+
+  const handleDownloadCard = async () => {
+    if (cardBusy) return
+    setCardBusy('download')
+    try {
+      const { blob, fileName } = await buildCardFile()
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = fileName
+      link.click()
+      URL.revokeObjectURL(url)
+      onToast?.(`Saved share card for "${item.title}".`)
+    } catch {
+      onToast?.('Could not generate share card image.')
+    } finally {
+      setCardBusy('')
+    }
+  }
+
+  const handleCopyCardImage = async () => {
+    if (cardBusy) return
+    setCardBusy('copy-image')
+    try {
+      const { blob } = await buildCardFile()
+      if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+        setCopiedMode('card')
+        onToast?.('Copied poster card image — paste directly into WhatsApp.')
+        window.setTimeout(() => {
+          setCopiedMode((current) => (current === 'card' ? null : current))
+        }, 1800)
+      } else {
+        await handleDownloadCard()
+      }
+    } catch {
+      onToast?.('Image clipboard blocked — use Save Card instead.')
+    } finally {
+      setCardBusy('')
+    }
+  }
+
   const handleSystemShare = async () => {
-    const result = await triggerNativeShare(item)
-    if (result.method === 'native') {
-      onToast?.(`Shared "${item.title}".`)
-      onClose()
-    } else if (result.method !== 'cancelled') {
-      onToast?.('System share menu is unavailable in this browser.')
+    if (cardBusy) return
+    setCardBusy('native')
+    try {
+      const { file } = await buildCardFile().catch(() => ({ file: null }))
+      const result = await triggerNativeShare(item, file)
+      if (result.method === 'native') {
+        onToast?.(`Shared "${item.title}".`)
+        onClose()
+      } else if (result.method !== 'cancelled') {
+        onToast?.('System share menu is unavailable in this browser.')
+      }
+    } finally {
+      setCardBusy('')
     }
   }
 
@@ -128,7 +196,7 @@ export function ShareModal({ item, onClose, onToast }) {
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2, ease: EASE }}
       onClick={onClose}
-      className="fixed inset-0 z-[65] flex items-center justify-center overflow-y-auto bg-[#000000]/85 px-3 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-[calc(env(safe-area-inset-bottom)+0.75rem)] sm:px-6"
+      className="fixed inset-0 z-[65] flex items-start justify-center overflow-y-auto overscroll-contain bg-[#000000]/85 px-3 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-[calc(env(safe-area-inset-bottom)+0.75rem)] sm:items-center sm:px-6 sm:py-8"
     >
       <motion.div
         initial={{ opacity: 0, y: 12 }}
@@ -139,7 +207,7 @@ export function ShareModal({ item, onClose, onToast }) {
         role="dialog"
         aria-modal="true"
         aria-label={`Share ${item.title}`}
-        className="w-full max-w-md border border-[#242424] bg-[#000000]"
+        className="w-full max-w-md border border-[#242424] bg-[#000000] sm:my-auto"
       >
         <div className="flex items-center justify-between border-b border-[#1A1A1A] px-5 py-3.5">
           <div className="flex items-center gap-2">
@@ -159,80 +227,110 @@ export function ShareModal({ item, onClose, onToast }) {
         </div>
 
         <div className="space-y-4 p-5">
-          <div className="flex items-center gap-3.5 border border-[#1A1A1A] bg-[#000000] p-3">
-            <div className="aspect-[2/3] w-12 shrink-0 overflow-hidden border border-[#1A1A1A]">
-              <CinemaImage
-                src={item.posterUrl || item.backdropCardUrl}
-                alt={item.title}
-                className="h-full w-full"
-              />
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="truncate font-display text-sm font-bold text-white">{item.title}</p>
-              <p className="mt-0.5 truncate text-xs text-[#888888]">
-                {[item.releaseYear, item.certification, item.runtimeDisplay]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </p>
-              <span
-                className={`mt-1.5 inline-flex items-center gap-1.5 border px-2 py-0.5 text-[10px] font-bold uppercase ${tier.badgeClass}`}
-              >
-                <span className={`h-1.5 w-1.5 ${tier.dotClass}`} />
-                {tier.label}
+          {/* Neat WhatsApp Share Card Preview */}
+          <div className="border border-[#242424] bg-[#000000]">
+            <div className="flex items-center justify-between border-b border-[#1A1A1A] bg-[#050505] px-3.5 py-2">
+              <span className="font-mono text-[10px] font-bold tracking-wider text-[#FF2A2A] uppercase">
+                Hey, here&apos;s my recommendation
               </span>
+              <span className="font-brand text-[10px] text-[#888888] uppercase">DEEPCUT</span>
             </div>
-          </div>
 
-          <div>
-            <p className="mb-2 text-[11px] font-semibold tracking-wider text-[#666666] uppercase">
-              Share via
-            </p>
-            <div className="grid grid-cols-3 gap-2">
-              {appTargets.map((target) => {
-                const Icon = target.icon
-                if (target.onClick) {
-                  return (
-                    <button
-                      key={target.id}
-                      type="button"
-                      onClick={target.onClick}
-                      className={`flex flex-col items-center justify-center gap-1.5 border border-[#242424] bg-[#000000] px-2 py-3 text-xs font-medium text-[#CCCCCC] transition-colors ${target.accent}`}
-                    >
-                      <Icon className="h-4 w-4" />
-                      <span>{target.label}</span>
-                    </button>
-                  )
-                }
-                return (
-                  <a
-                    key={target.id}
-                    href={target.href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className={`flex flex-col items-center justify-center gap-1.5 border border-[#242424] bg-[#000000] px-2 py-3 text-xs font-medium text-[#CCCCCC] transition-colors ${target.accent}`}
-                  >
-                    <Icon className="h-4 w-4" />
-                    <span>{target.label}</span>
-                  </a>
-                )
-              })}
+            <div className="flex gap-3.5 p-3.5">
+              <div className="aspect-[2/3] w-20 shrink-0 overflow-hidden border border-[#1A1A1A]">
+                <CinemaImage
+                  src={item.posterUrl || item.backdropCardUrl}
+                  fallbackSrc={item.backdropCardUrl}
+                  alt={item.title}
+                  className="h-full w-full"
+                />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-display text-sm font-extrabold text-white sm:text-base">
+                  {item.title}
+                </p>
+                <p className="mt-0.5 truncate text-[11px] text-[#888888]">
+                  {[typeLabel, item.releaseYear, item.certification, item.runtimeDisplay]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+                <span
+                  className={`mt-1.5 inline-flex items-center gap-1.5 border px-2 py-0.5 text-[10px] font-bold uppercase ${tier.badgeClass}`}
+                >
+                  <span className={`h-1.5 w-1.5 ${tier.dotClass}`} />
+                  {tier.label}
+                </span>
+                {item.overview && (
+                  <p className="mt-2 line-clamp-2 text-[11px] leading-relaxed text-[#B3B3B3]">
+                    {item.overview}
+                  </p>
+                )}
+              </div>
             </div>
           </div>
 
           <div className="border border-[#1A1A1A] bg-[#000000] p-3">
-            <p className="line-clamp-3 whitespace-pre-line text-xs leading-relaxed text-[#A3A3A3]">
+            <p className="mb-1 font-mono text-[10px] tracking-wider text-[#666666] uppercase">
+              WhatsApp Message Preview
+            </p>
+            <p className="line-clamp-4 whitespace-pre-line text-xs leading-relaxed text-[#CCCCCC]">
               {targets.shareText}
+            </p>
+            <p className="mt-1.5 truncate font-mono text-[10px] text-[#777777]">
+              Open in DeepCut · {targets.shareUrl}
             </p>
           </div>
 
+          <div className="grid grid-cols-2 gap-2">
+            <a
+              href={targets.whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center gap-2 border border-emerald-500 bg-emerald-600 px-3 py-2.5 text-xs font-bold text-white transition-colors hover:bg-emerald-500"
+            >
+              <MessageCircle className="h-4 w-4" />
+              <span>Share on WhatsApp</span>
+            </a>
+
+            <button
+              type="button"
+              disabled={Boolean(cardBusy)}
+              onClick={handleCopyCardImage}
+              className="inline-flex items-center justify-center gap-1.5 border border-[#242424] bg-[#000000] px-3 py-2.5 text-xs font-semibold text-white transition-colors hover:border-[#FF2A2A] disabled:opacity-50"
+            >
+              {cardBusy === 'copy-image' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : copiedMode === 'card' ? (
+                <Check className="h-3.5 w-3.5 text-emerald-400" />
+              ) : (
+                <ImageIcon className="h-3.5 w-3.5 text-[#FF2A2A]" />
+              )}
+              <span>{copiedMode === 'card' ? 'Card Copied' : 'Copy Poster Card'}</span>
+            </button>
+          </div>
+
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={Boolean(cardBusy)}
+              onClick={handleDownloadCard}
+              className="inline-flex flex-1 items-center justify-center gap-1.5 border border-[#242424] bg-[#000000] px-3 py-2 text-xs font-semibold text-[#CCCCCC] transition-colors hover:border-[#FF2A2A] hover:text-white disabled:opacity-50"
+            >
+              {cardBusy === 'download' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
+              <span>Save Card PNG</span>
+            </button>
+
             <button
               type="button"
               onClick={() =>
                 handleCopy(
                   'link',
                   targets.shareUrl,
-                  `Copied share link for "${item.title}".`
+                  `Copied DeepCut link for "${item.title}".`
                 )
               }
               className="inline-flex flex-1 items-center justify-center gap-1.5 border border-[#242424] bg-[#000000] px-3 py-2 text-xs font-semibold text-white transition-colors hover:border-[#FF2A2A]"
@@ -269,20 +367,63 @@ export function ShareModal({ item, onClose, onToast }) {
               ) : (
                 <>
                   <Copy className="h-3.5 w-3.5" />
-                  <span>Copy Note + Link</span>
+                  <span>Copy Message</span>
                 </>
               )}
             </button>
           </div>
 
+          <div>
+            <p className="mb-2 text-[11px] font-semibold tracking-wider text-[#666666] uppercase">
+              More Apps
+            </p>
+            <div className="grid grid-cols-3 gap-2">
+              {appTargets
+                .filter((t) => t.id !== 'whatsapp')
+                .map((target) => {
+                  const Icon = target.icon
+                  if (target.onClick) {
+                    return (
+                      <button
+                        key={target.id}
+                        type="button"
+                        onClick={target.onClick}
+                        className={`flex flex-col items-center justify-center gap-1.5 border border-[#242424] bg-[#000000] px-2 py-2.5 text-xs font-medium text-[#CCCCCC] transition-colors ${target.accent}`}
+                      >
+                        <Icon className="h-4 w-4" />
+                        <span>{target.label}</span>
+                      </button>
+                    )
+                  }
+                  return (
+                    <a
+                      key={target.id}
+                      href={target.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={`flex flex-col items-center justify-center gap-1.5 border border-[#242424] bg-[#000000] px-2 py-2.5 text-xs font-medium text-[#CCCCCC] transition-colors ${target.accent}`}
+                    >
+                      <Icon className="h-4 w-4" />
+                      <span>{target.label}</span>
+                    </a>
+                  )
+                })}
+            </div>
+          </div>
+
           {nativeSupported && (
             <button
               type="button"
+              disabled={Boolean(cardBusy)}
               onClick={handleSystemShare}
-              className="flex w-full items-center justify-center gap-2 border border-[#1A1A1A] bg-[#000000] px-3 py-2 text-xs font-medium text-[#888888] transition-colors hover:border-[#2A2A2A] hover:text-white"
+              className="flex w-full items-center justify-center gap-2 border border-[#1A1A1A] bg-[#000000] px-3 py-2 text-xs font-medium text-[#888888] transition-colors hover:border-[#2A2A2A] hover:text-white disabled:opacity-50"
             >
-              <Share2 className="h-3.5 w-3.5" />
-              <span>Open System Share Sheet</span>
+              {cardBusy === 'native' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Share2 className="h-3.5 w-3.5" />
+              )}
+              <span>Share Card via System Sheet</span>
             </button>
           )}
         </div>

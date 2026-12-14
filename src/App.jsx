@@ -13,6 +13,7 @@ import { HeroBillboard } from './components/HeroBillboard'
 import { MobileBottomNav } from './components/MobileBottomNav'
 import { Navbar } from './components/Navbar'
 import { OnboardingWalkthrough } from './components/OnboardingWalkthrough'
+import { RapidBackfillModal } from './components/RapidBackfillModal'
 import { SettingsModal } from './components/SettingsModal'
 import { ShareModal } from './components/ShareModal'
 import { SharedRecommendationModal } from './components/SharedRecommendationModal'
@@ -24,6 +25,8 @@ import {
   fetchAllUserVaults,
   fetchUserSettings,
   hasCompletedOnboarding,
+  hasSeenRapidBackfillKickstart,
+  markRapidBackfillKickstartSeen,
   normalizeItem,
   parseBackupPayload,
   pinVaultHero,
@@ -36,8 +39,8 @@ import { enrichGameMetadata } from './services/gameApi'
 import { enrichTitleMetadata } from './services/mediaApi'
 import { isSupabaseConfigured, supabase } from './services/supabaseClient'
 import { deriveItemCategories } from './utils/categorizer'
-import { getRatingTier } from './utils/ratings'
-import { decodeShareToken, readShareItemFromUrl, shareItemRecommendation } from './utils/shareLink'
+import { getComfortLabel, getRatingTier } from './utils/ratings'
+import { decodeShareToken, readShareItemFromUrl } from './utils/shareLink'
 
 const EASE = [0.22, 1, 0.36, 1]
 const PENDING_SHARE_STORAGE_KEY = 'deepcut.pending_share'
@@ -48,6 +51,7 @@ const EMPTY_SETTINGS = {
   rawgApiKey: '',
   providerMode: 'auto',
   bucketListHidden: false,
+  preferredLanguages: [],
 }
 
 function getInitialSection() {
@@ -136,6 +140,8 @@ export function App() {
   const [touchSheetItemId, setTouchSheetItemId] = useState(null)
   const [addState, setAddState] = useState(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [isRapidBackfillOpen, setIsRapidBackfillOpen] = useState(false)
+  const [isRapidBackfillKickstart, setIsRapidBackfillKickstart] = useState(false)
   const [onboardingOpen, setOnboardingOpen] = useState(false)
   const [sharedItem, setSharedItem] = useState(() => readInitialSharedItem())
   const [sharedSaved, setSharedSaved] = useState(false)
@@ -144,6 +150,10 @@ export function App() {
   const [toast, setToast] = useState(null)
 
   const attemptedEnrichRef = useRef(new Set())
+  const hasPendingShareRef = useRef(Boolean(sharedItem))
+  useEffect(() => {
+    hasPendingShareRef.current = Boolean(sharedItem)
+  }, [sharedItem])
 
   const user = authSession?.user || null
   const userId = user?.id || null
@@ -173,6 +183,8 @@ export function App() {
     setTouchSheetItemId(null)
     setAddState(null)
     setSettingsOpen(false)
+    setIsRapidBackfillOpen(false)
+    setIsRapidBackfillKickstart(false)
     setOnboardingOpen(false)
     setShareSheetItem(null)
     setSharedSaved(false)
@@ -234,7 +246,24 @@ export function App() {
         setGamesBucketList(vaults.gamesBucketList)
         setSettings(remoteSettings)
         setHydratedUserId(userId)
-        if (!hasCompletedOnboarding()) {
+
+        const totalVaultCount =
+          vaults.archive.length +
+          vaults.gamesArchive.length +
+          vaults.bucketList.length +
+          vaults.gamesBucketList.length
+        const hasPreferredLanguages =
+          Array.isArray(remoteSettings.preferredLanguages) &&
+          remoteSettings.preferredLanguages.length > 0
+        const isFirstTimeUser =
+          totalVaultCount === 0 &&
+          !hasPreferredLanguages &&
+          !hasSeenRapidBackfillKickstart(userId)
+
+        if (isFirstTimeUser && !hasPendingShareRef.current) {
+          setIsRapidBackfillKickstart(true)
+          setIsRapidBackfillOpen(true)
+        } else if (!hasCompletedOnboarding()) {
           setOnboardingOpen(true)
         }
         try {
@@ -300,7 +329,9 @@ export function App() {
 
     const missingMedia = activeItems.filter(
       (item) =>
-        (!item.posterUrl || !item.certification || (!isGames && !item.runtimeDisplay)) &&
+        (!item.posterUrl ||
+          !item.certification ||
+          (!isGames && (!item.runtimeDisplay || !item.originalLanguage))) &&
         !attemptedEnrichRef.current.has(item.id)
     )
     if (missingMedia.length === 0) return
@@ -331,6 +362,7 @@ export function App() {
               match.backdropHeroUrl !== entry.backdropHeroUrl ||
               match.certification !== entry.certification ||
               match.runtimeDisplay !== entry.runtimeDisplay ||
+              match.originalLanguage !== entry.originalLanguage ||
               (entry.genres?.length === 0 && match.genres?.length > 0))
           ) {
             const nextEntry = normalizeItem(
@@ -356,15 +388,17 @@ export function App() {
 
   const existingIds = useMemo(() => new Set(activeItems.map((item) => item.id)), [activeItems])
 
-  const isSuggestion = (item) =>
+  const isGamePick = (item) =>
     item.isFavorite || item.ratingTier === 'perfect' || item.ratingTier === 'go_for_it'
 
   const tabFiltered = useMemo(() => {
     if (!isGames) {
       if (activeTab === 'movie') return activeItems.filter((item) => item.mediaType === 'movie')
       if (activeTab === 'tv') return activeItems.filter((item) => item.mediaType === 'tv')
+      if (activeTab === 'suggestions') return activeItems.filter((item) => Boolean(item.isFavorite))
+    } else if (activeTab === 'suggestions') {
+      return activeItems.filter(isGamePick)
     }
-    if (activeTab === 'suggestions') return activeItems.filter(isSuggestion)
     return activeItems
   }, [activeItems, activeTab, isGames])
 
@@ -419,19 +453,21 @@ export function App() {
             : activeTab === 'tv'
               ? 'My TV Shows'
               : activeTab === 'suggestions'
-                ? 'My Suggestions'
+                ? 'My Comfort Space'
                 : 'My Archive',
         items: sortedPersonal,
       },
     ]
 
     if (activeTab !== 'suggestions') {
-      const suggestions = sortedPersonal.filter(isSuggestion)
-      if (suggestions.length > 0 && suggestions.length < sortedPersonal.length) {
+      const comfortOrPicks = sortedPersonal.filter((item) =>
+        isGames ? isGamePick(item) : Boolean(item.isFavorite)
+      )
+      if (comfortOrPicks.length > 0 && comfortOrPicks.length < sortedPersonal.length) {
         rows.push({
           id: 'my-suggestions',
-          title: isGames ? 'Recommended Games' : 'My Suggestions',
-          items: suggestions,
+          title: isGames ? 'Recommended Games' : 'My Comfort Space',
+          items: comfortOrPicks,
         })
       }
     }
@@ -439,14 +475,16 @@ export function App() {
     return rows
   }, [tabFiltered, activeTab, isGames])
 
-  const handleOpenDetails = useCallback((item, editMode = false) => {
-    setDetailState({ id: item.id, editMode })
+  const handleOpenDetails = useCallback((item, editMode = false, targetSection = null) => {
+    setDetailState({ id: item.id, editMode, section: targetSection })
   }, [])
 
+  const detailSection = detailState?.section || section
   const activeDetailItem = useMemo(() => {
     if (!detailState) return null
-    return activeItems.find((item) => item.id === detailState.id) || null
-  }, [activeItems, detailState])
+    const pool = detailSection === 'games' ? gamesArchive : archive
+    return pool.find((item) => item.id === detailState.id) || null
+  }, [archive, gamesArchive, detailSection, detailState])
 
   const activeTouchSheetItem = useMemo(() => {
     if (!touchSheetItemId) return null
@@ -468,37 +506,56 @@ export function App() {
 
   const handleUpdateTitle = (id, patch) => {
     if (!userId) return
-    const defaultMediaType = isGames ? 'game' : 'movie'
-    const target = activeItems.find((entry) => entry.id === id)
+    const inGames = gamesArchive.some((entry) => entry.id === id)
+    const targetSection = inGames ? 'games' : archive.some((entry) => entry.id === id) ? 'cinema' : section
+    const defaultMediaType = targetSection === 'games' ? 'game' : 'movie'
+    const sourceList = targetSection === 'games' ? gamesArchive : archive
+    const setter = targetSection === 'games' ? setGamesArchive : setArchive
+    const target = sourceList.find((entry) => entry.id === id)
     if (!target) return
     const updated = normalizeItem({ ...target, ...patch }, defaultMediaType)
-    setActiveItems((prev) => applyUpsertToList(prev, updated, defaultMediaType, true))
-    showToast('Entry updated.')
+    setter((prev) => applyUpsertToList(prev, updated, defaultMediaType, true))
+    if (Object.keys(patch).length === 1 && 'isFavorite' in patch) {
+      const label = getComfortLabel(updated.mediaType)
+      showToast(
+        updated.isFavorite
+          ? `Marked "${updated.title}" as ${label}.`
+          : `Removed "${updated.title}" from ${targetSection === 'games' ? 'Picks' : 'My Comfort Space'}.`
+      )
+    } else {
+      showToast('Entry updated.')
+    }
 
-    upsertVaultItem(section, 'archive', userId, updated).catch(() => {
+    upsertVaultItem(targetSection, 'archive', userId, updated).catch(() => {
       showToast('Could not sync entry update.')
     })
   }
 
   const handleRemoveTitle = (id) => {
     if (!userId) return
-    const target = activeItems.find((item) => item.id === id)
-    setActiveItems((prev) => prev.filter((entry) => entry.id !== id))
+    const inGames = gamesArchive.some((entry) => entry.id === id)
+    const targetSection = inGames ? 'games' : archive.some((entry) => entry.id === id) ? 'cinema' : section
+    const sourceList = targetSection === 'games' ? gamesArchive : archive
+    const setter = targetSection === 'games' ? setGamesArchive : setArchive
+    const target = sourceList.find((item) => item.id === id)
+    setter((prev) => prev.filter((entry) => entry.id !== id))
     setDetailState(null)
     if (heroOverrideId === id) setHeroOverrideId(null)
     if (target) showToast(`Removed "${target.title}".`)
 
-    deleteVaultItem(section, 'archive', userId, id).catch(() => {
+    deleteVaultItem(targetSection, 'archive', userId, id).catch(() => {
       showToast('Could not delete entry from cloud.')
     })
   }
 
   const handlePinToHero = (item) => {
     if (!userId) return
+    const targetSection = item.mediaType === 'game' ? 'games' : 'cinema'
+    const defaultMediaType = targetSection === 'games' ? 'game' : 'movie'
+    const setter = targetSection === 'games' ? setGamesArchive : setArchive
     const nextPinned = !item.isPinnedHero
-    const defaultMediaType = isGames ? 'game' : 'movie'
 
-    setActiveItems((prev) =>
+    setter((prev) =>
       prev.map((entry) => ({
         ...entry,
         isPinnedHero: nextPinned ? entry.id === item.id : false,
@@ -506,28 +563,118 @@ export function App() {
     )
 
     if (nextPinned) {
-      setHeroOverrideId(item.id)
+      if (targetSection === section) setHeroOverrideId(item.id)
       showToast(`Pinned "${item.title}" to Hero.`)
-      pinVaultHero(section, item.id).catch(() => {
+      pinVaultHero(targetSection, item.id).catch(() => {
         showToast('Could not sync pinned hero.')
       })
     } else {
       if (heroOverrideId === item.id) setHeroOverrideId(null)
       showToast(`Unpinned "${item.title}" from Hero.`)
       const updated = normalizeItem({ ...item, isPinnedHero: false }, defaultMediaType)
-      upsertVaultItem(section, 'archive', userId, updated).catch(() => {
+      upsertVaultItem(targetSection, 'archive', userId, updated).catch(() => {
         showToast('Could not unpin hero.')
       })
     }
   }
+
+  const handleRapidBackfillSaveArchive = useCallback(
+    (rawItem, ratingTier, targetSection) => {
+      if (!userId) return null
+      const defaultMediaType = targetSection === 'games' ? 'game' : 'movie'
+      const setter = targetSection === 'games' ? setGamesArchive : setArchive
+      const enricher = targetSection === 'games' ? enrichGameMetadata : enrichTitleMetadata
+
+      const normalized = normalizeItem(
+        {
+          ...rawItem,
+          id: rawItem.uid || rawItem.id || `rbf-${defaultMediaType}-${Date.now()}`,
+          ratingTier,
+          isPinnedHero: false,
+          addedAt: Date.now(),
+        },
+        defaultMediaType
+      )
+
+      attemptedEnrichRef.current.add(normalized.id)
+      setter((prev) => applyUpsertToList(prev, normalized, defaultMediaType, true))
+
+      upsertVaultItem(targetSection, 'archive', userId, normalized).catch(() => {
+        showToast('Cloud sync failed for that entry.')
+      })
+
+      enricher(normalized, settings)
+        .then((enriched) => {
+          if (!enriched) return
+          const merged = normalizeItem({ ...normalized, ...enriched }, defaultMediaType)
+          setter((prev) =>
+            prev.map((entry) =>
+              entry.id === normalized.id
+                ? normalizeItem({ ...entry, ...merged, ratingTier: entry.ratingTier, memoryNote: entry.memoryNote, customTags: entry.customTags, dateWatched: entry.dateWatched }, defaultMediaType)
+                : entry
+            )
+          )
+          upsertVaultItem(targetSection, 'archive', userId, merged).catch(() => {})
+        })
+        .catch(() => {})
+
+      return normalized
+    },
+    [userId, settings, showToast]
+  )
+
+  const handleRapidBackfillSaveBucket = useCallback(
+    (rawItem, targetSection) => {
+      if (!userId) return null
+      const defaultMediaType = targetSection === 'games' ? 'game' : 'movie'
+      const setter = targetSection === 'games' ? setGamesBucketList : setBucketList
+      const enricher = targetSection === 'games' ? enrichGameMetadata : enrichTitleMetadata
+
+      const normalized = normalizeItem(
+        {
+          ...rawItem,
+          id: rawItem.uid || rawItem.id || `rbf-bucket-${defaultMediaType}-${Date.now()}`,
+          ratingTier: 'go_for_it',
+          isPinnedHero: false,
+          addedAt: Date.now(),
+        },
+        defaultMediaType
+      )
+
+      setter((prev) => applyUpsertToList(prev, normalized, defaultMediaType, false))
+
+      upsertVaultItem(targetSection, 'bucket_list', userId, normalized).catch(() => {
+        showToast('Could not sync Bucket List item.')
+      })
+
+      enricher(normalized, settings)
+        .then((enriched) => {
+          if (!enriched) return
+          const merged = normalizeItem({ ...normalized, ...enriched, isPinnedHero: false }, defaultMediaType)
+          setter((prev) =>
+            prev.map((entry) => (entry.id === normalized.id ? { ...entry, ...merged } : entry))
+          )
+          upsertVaultItem(targetSection, 'bucket_list', userId, merged).catch(() => {})
+        })
+        .catch(() => {})
+
+      return normalized
+    },
+    [userId, settings, showToast]
+  )
 
   const handleToggleFavorite = (item) => {
     if (!userId) return
     const nextValue = !item.isFavorite
     const defaultMediaType = isGames ? 'game' : 'movie'
     const updated = normalizeItem({ ...item, isFavorite: nextValue }, defaultMediaType)
+    const label = getComfortLabel(updated.mediaType)
     setActiveItems((prev) => applyUpsertToList(prev, updated, defaultMediaType, false))
-    showToast(nextValue ? `Added "${item.title}" to Picks.` : `Removed from Picks.`)
+    showToast(
+      nextValue
+        ? `Marked "${item.title}" as ${label}.`
+        : `Removed "${item.title}" from ${isGames ? 'Picks' : 'My Comfort Space'}.`
+    )
 
     upsertVaultItem(section, 'archive', userId, updated).catch(() => {
       showToast('Could not sync favorite toggle.')
@@ -727,19 +874,8 @@ export function App() {
     if (error) throw error
   }
 
-  const handleShareItem = async (item) => {
-    try {
-      const result = await shareItemRecommendation(item)
-      if (result.method === 'native') {
-        showToast(`Shared "${item.title}".`)
-      } else if (result.method === 'fallback') {
-        setShareSheetItem(item)
-      }
-      return result
-    } catch {
-      setShareSheetItem(item)
-      return { method: 'fallback' }
-    }
+  const handleShareItem = (item) => {
+    setShareSheetItem(item)
   }
 
   const handleDismissShared = useCallback(() => {
@@ -960,8 +1096,10 @@ export function App() {
             </section>
           ) : activeTab === 'categories' ? (
             <CategoriesView
+              key={section}
               section={section}
               items={activeItems}
+              preferredLanguages={settings.preferredLanguages}
               onOpenDetails={(item) => handleOpenDetails(item, false)}
               onEditNote={(item) => handleOpenDetails(item, true)}
               onPinToHero={handlePinToHero}
@@ -973,10 +1111,14 @@ export function App() {
             <section className="mx-auto max-w-[1680px] px-4 pt-[calc(env(safe-area-inset-top)+6rem)] text-center sm:px-8 sm:pt-[calc(env(safe-area-inset-top)+7rem)] lg:px-12">
               <div className="mx-auto max-w-md border border-[#1A1A1A] bg-[#000000] p-8">
                 <p className="font-display text-lg font-bold text-white">
-                  No entries in this view yet
+                  {!isGames && activeTab === 'suggestions'
+                    ? 'No comfort titles yet'
+                    : 'No entries in this view yet'}
                 </p>
                 <p className="mt-2 text-xs text-[#888888]">
-                  Switch back or add an entry to populate this view.
+                  {!isGames && activeTab === 'suggestions'
+                    ? 'Mark any movie or show as My Comfort Movie or My Comfort Show from its card to feature it here.'
+                    : 'Switch back or add an entry to populate this view.'}
                 </p>
                 <button
                   type="button"
@@ -1114,8 +1256,40 @@ export function App() {
               setSearchQuery('')
               setOnboardingOpen(true)
             }}
+            onLaunchRapidBackfill={() => {
+              setIsRapidBackfillKickstart(false)
+              setIsRapidBackfillOpen(true)
+            }}
             onSignOut={handleSignOut}
             onClose={() => setSettingsOpen(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {isRapidBackfillOpen && (
+          <RapidBackfillModal
+            initialSection={section}
+            isFirstTimeKickstart={isRapidBackfillKickstart}
+            settings={settings}
+            archive={archive}
+            gamesArchive={gamesArchive}
+            bucketList={bucketList}
+            gamesBucketList={gamesBucketList}
+            isDetailOpen={Boolean(activeDetailItem)}
+            onSaveSettings={handleSaveSettings}
+            onQuickSaveArchive={handleRapidBackfillSaveArchive}
+            onQuickSaveBucket={handleRapidBackfillSaveBucket}
+            onOpenSavedDetails={(savedItem, targetSection) =>
+              handleOpenDetails(savedItem, true, targetSection)
+            }
+            onClose={() => {
+              if (isRapidBackfillKickstart && userId) {
+                markRapidBackfillKickstartSeen(userId)
+              }
+              setIsRapidBackfillOpen(false)
+              setIsRapidBackfillKickstart(false)
+            }}
           />
         )}
       </AnimatePresence>

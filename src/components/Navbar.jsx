@@ -7,7 +7,7 @@ const CINEMA_TABS = [
   { id: 'movie', label: 'Movies' },
   { id: 'tv', label: 'TV Shows' },
   { id: 'categories', label: 'Categories' },
-  { id: 'suggestions', label: 'Suggestions' },
+  { id: 'suggestions', label: 'My Comfort Space' },
 ]
 
 const GAME_TABS = [

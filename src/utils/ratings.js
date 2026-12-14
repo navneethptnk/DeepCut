@@ -47,3 +47,9 @@ export function migrateNumericRatingToTier(numericValue) {
   if (num < 9.3) return 'go_for_it'
   return 'perfect'
 }
+
+export function getComfortLabel(mediaType) {
+  if (mediaType === 'tv') return 'My Comfort Show'
+  if (mediaType === 'game') return 'My Comfort Game'
+  return 'My Comfort Movie'
+}
