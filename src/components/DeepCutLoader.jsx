@@ -38,20 +38,20 @@ export function DeepCutLoader({
         </svg>
       </div>
 
-      <svg
-        viewBox="0 0 100 100"
-        fill="none"
-        shapeRendering="geometricPrecision"
-        className="pointer-events-none absolute inset-0 block h-full w-full overflow-visible"
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute overflow-hidden"
+        style={{
+          left: '4%',
+          top: '65.5%',
+          width: '94.83%',
+          height: `${Math.max(1.5, Number((size * 0.032).toFixed(2)))}px`,
+          transformOrigin: '0% 50%',
+          transform: 'translate3d(0, -50%, 0) rotate(-14.036deg)',
+        }}
       >
-        <path
-          className="deepcut-loader-slice"
-          d="M4 65.5 L96 42.5"
-          stroke="#FF2A2A"
-          strokeWidth="2.5"
-          strokeLinecap="butt"
-        />
-      </svg>
+        <div className="deepcut-loader-slice h-full w-full bg-[#FF2A2A]" />
+      </div>
     </div>
   )
 
