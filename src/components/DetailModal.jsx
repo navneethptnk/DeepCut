@@ -1,11 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
+  AlertCircle,
   Bookmark,
   Check,
   ChevronDown,
   Coffee,
+  Eraser,
   Heart,
+  ListMusic,
   PenLine,
   Pin,
   PinOff,
@@ -17,14 +20,20 @@ import {
 } from 'lucide-react'
 import { deriveItemCategories } from '../utils/categorizer'
 import { buildOrderedArtworkSources } from '../utils/mediaAspect'
+import { isValidHttpUrl } from '../utils/url'
 import { CinemaImage } from './CinemaImage'
+import { DeepCutLoader } from './DeepCutLoader'
+import { ImageUrlField } from './ImageUrlField'
 import { VerdictSelector } from './VerdictSelector'
 
 const EASE = [0.22, 1, 0.36, 1]
 
 export function DetailModal({
   item,
+  listType = 'archive',
   initialEditMode = false,
+  playlists = [],
+  onTogglePlaylistItem,
   onClose,
   onUpdate,
   onRemove,
@@ -32,11 +41,14 @@ export function DetailModal({
   onShare,
   onRefreshMetadata,
 }) {
-  const [editing, setEditing] = useState(initialEditMode)
+  const isBucketList = listType === 'bucket_list'
+  const [editingNote, setEditingNote] = useState(Boolean(initialEditMode))
+  const [editingDetails, setEditingDetails] = useState(false)
   const [refreshingMeta, setRefreshingMeta] = useState(false)
   const [copiedShare, setCopiedShare] = useState(false)
-  const [showAdvanced, setShowAdvanced] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [playlistsOpen, setPlaylistsOpen] = useState(false)
+
   const [memoryNote, setMemoryNote] = useState(item.memoryNote || '')
   const [certification, setCertification] = useState(item.certification || '')
   const [dateWatched, setDateWatched] = useState(item.dateWatched || '')
@@ -46,6 +58,42 @@ export function DetailModal({
   const [backdropUrlInput, setBackdropUrlInput] = useState(
     item.backdropHeroUrl || item.backdropCardUrl || ''
   )
+  const [detailsError, setDetailsError] = useState('')
+  const [syncedKey, setSyncedKey] = useState(`${item.id}:${initialEditMode ? '1' : '0'}`)
+  const [syncedSavedNote, setSyncedSavedNote] = useState(item.memoryNote || '')
+
+  const nextKey = `${item.id}:${initialEditMode ? '1' : '0'}`
+  if (syncedKey !== nextKey) {
+    setSyncedKey(nextKey)
+    setSyncedSavedNote(item.memoryNote || '')
+    setMemoryNote(item.memoryNote || '')
+    setCertification(item.certification || '')
+    setDateWatched(item.dateWatched || '')
+    setTags(item.customTags || [])
+    setTagInput('')
+    setPosterUrlInput(item.posterUrl || '')
+    setBackdropUrlInput(item.backdropHeroUrl || item.backdropCardUrl || '')
+    setDetailsError('')
+    setConfirmDelete(false)
+    setPlaylistsOpen(false)
+    setEditingNote(Boolean(initialEditMode))
+    setEditingDetails(false)
+  } else if (!editingNote && syncedSavedNote !== (item.memoryNote || '')) {
+    setSyncedSavedNote(item.memoryNote || '')
+    setMemoryNote(item.memoryNote || '')
+  }
+
+  const noteTextareaRef = useRef(null)
+  const confirmDeleteRef = useRef(confirmDelete)
+  useEffect(() => {
+    confirmDeleteRef.current = confirmDelete
+  }, [confirmDelete])
+
+  useEffect(() => {
+    if (editingNote) {
+      noteTextareaRef.current?.focus({ preventScroll: true })
+    }
+  }, [editingNote])
 
   const mediaSection = item.mediaType === 'game' ? 'games' : 'cinema'
   const bannerSources = buildOrderedArtworkSources(
@@ -57,7 +105,20 @@ export function DetailModal({
 
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key !== 'Escape') return
+      const activeEl = document.activeElement
+      const tag = activeEl?.tagName
+      if (tag === 'TEXTAREA' || tag === 'INPUT') {
+        e.preventDefault()
+        activeEl.blur()
+        return
+      }
+      if (confirmDeleteRef.current) {
+        e.preventDefault()
+        setConfirmDelete(false)
+        return
+      }
+      onClose()
     }
     window.addEventListener('keydown', onKeyDown)
     document.body.style.overflow = 'hidden'
@@ -73,6 +134,27 @@ export function DetailModal({
     }
   }
 
+  const handleSaveNote = (e) => {
+    e.preventDefault()
+    const cleaned = memoryNote.trim()
+    setMemoryNote(cleaned)
+    onUpdate(item.id, { memoryNote: cleaned })
+    setEditingNote(false)
+  }
+
+  const handleClearNote = () => {
+    setMemoryNote('')
+    if (item.memoryNote) {
+      onUpdate(item.id, { memoryNote: '' })
+    }
+    setEditingNote(false)
+  }
+
+  const handleCancelNoteEdit = () => {
+    setMemoryNote(item.memoryNote || '')
+    setEditingNote(false)
+  }
+
   const handleAddTag = () => {
     const cleaned = tagInput.trim()
     if (!cleaned) return
@@ -82,8 +164,22 @@ export function DetailModal({
     setTagInput('')
   }
 
-  const handleSave = (e) => {
+  const handleSaveDetails = (e) => {
     e.preventDefault()
+    setDetailsError('')
+
+    const nextPosterInput = posterUrlInput.trim()
+    const nextBackdropInput = backdropUrlInput.trim()
+
+    if (nextPosterInput && !isValidHttpUrl(nextPosterInput)) {
+      setDetailsError('Vertical Poster URL must start with http:// or https://.')
+      return
+    }
+    if (nextBackdropInput && !isValidHttpUrl(nextBackdropInput)) {
+      setDetailsError('Horizontal Backdrop URL must start with http:// or https://.')
+      return
+    }
+
     const pendingTag = tagInput.trim()
     const finalTags =
       pendingTag && !tags.some((t) => t.toLowerCase() === pendingTag.toLowerCase())
@@ -92,29 +188,30 @@ export function DetailModal({
 
     const initialPoster = item.posterUrl || ''
     const initialBackdrop = item.backdropHeroUrl || item.backdropCardUrl || ''
-    const nextPosterInput = posterUrlInput.trim()
-    const nextBackdropInput = backdropUrlInput.trim()
 
     const patch = {
-      memoryNote: memoryNote.trim(),
       certification: certification.trim().toUpperCase(),
       customTags: finalTags,
       dateWatched,
     }
 
     if (nextPosterInput !== initialPoster) {
-      patch.posterUrl = nextPosterInput || item.posterUrl || null
+      patch.posterUrl = nextPosterInput || null
+      if (!nextBackdropInput && (initialBackdrop === initialPoster || !initialBackdrop)) {
+        patch.backdropCardUrl = nextPosterInput || null
+        patch.backdropHeroUrl = nextPosterInput || null
+      }
     }
+
     if (nextBackdropInput !== initialBackdrop) {
-      const nextBackdrop = nextBackdropInput || null
+      const nextBackdrop = nextBackdropInput || nextPosterInput || null
       patch.backdropCardUrl = nextBackdrop
       patch.backdropHeroUrl = nextBackdrop
     }
 
     onUpdate(item.id, patch)
     setTagInput('')
-    setEditing(false)
-    setShowAdvanced(false)
+    setEditingDetails(false)
   }
 
   const isGame = item.mediaType === 'game'
@@ -131,6 +228,9 @@ export function DetailModal({
     .filter(Boolean)
     .join(' · ')
 
+  const hasSavedNote = Boolean(item.memoryNote)
+  const canClearNote = hasSavedNote || memoryNote.length > 0
+
   return (
     <motion.div
       initial={{ opacity: 0 }}
@@ -138,7 +238,7 @@ export function DetailModal({
       exit={{ opacity: 0 }}
       transition={{ duration: 0.22, ease: EASE }}
       onClick={onClose}
-      className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto overscroll-contain bg-[#000000]/85 px-2.5 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-4 sm:items-center sm:px-6 sm:py-10"
+      className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto overscroll-contain bg-[#000000]/85 px-2.5 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-[calc(env(safe-area-inset-bottom)+1rem)] sm:items-center sm:px-6 sm:py-10"
     >
       <motion.div
         initial={{ opacity: 0, y: 14 }}
@@ -204,190 +304,325 @@ export function DetailModal({
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={() => onPinToHero(item)}
-                className={`flex h-8 w-8 items-center justify-center border transition-colors duration-150 sm:h-9 sm:w-9 ${
-                  item.isPinnedHero
-                    ? 'border-[#FF2A2A] bg-[#FF2A2A] text-white'
-                    : 'border-[#2A2A2A] bg-[#000000] text-white hover:border-[#FF2A2A]'
-                }`}
-                title={item.isPinnedHero ? 'Unpin from Hero' : 'Pin to Hero'}
-                aria-label={item.isPinnedHero ? 'Unpin from Hero' : 'Pin to Hero'}
-              >
-                {item.isPinnedHero ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
-              </button>
+              {!isBucketList && onPinToHero && (
+                <button
+                  type="button"
+                  onClick={() => onPinToHero(item)}
+                  className={`flex h-8 w-8 items-center justify-center border transition-colors duration-150 sm:h-9 sm:w-9 ${
+                    item.isPinnedHero
+                      ? 'border-[#FF2A2A] bg-[#FF2A2A] text-white'
+                      : 'border-[#2A2A2A] bg-[#000000] text-white hover:border-[#FF2A2A]'
+                  }`}
+                  title={item.isPinnedHero ? 'Unpin from Hero' : 'Pin to Hero'}
+                  aria-label={item.isPinnedHero ? 'Unpin from Hero' : 'Pin to Hero'}
+                >
+                  {item.isPinnedHero ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
+                </button>
+              )}
 
-              <button
-                type="button"
-                onClick={() => onUpdate(item.id, { isComfort: !item.isComfort })}
-                aria-label={item.isComfort ? 'Remove from Comfort Space' : 'Add to Comfort Space'}
-                aria-pressed={Boolean(item.isComfort)}
-                className={`flex h-8 w-8 items-center justify-center border transition-colors duration-150 sm:h-9 sm:w-9 ${
-                  item.isComfort
-                    ? 'border-amber-500 bg-[#000000] text-amber-300'
-                    : 'border-[#2A2A2A] bg-[#000000] text-[#888888] hover:border-[#FF2A2A] hover:text-white'
-                }`}
-                title={item.isComfort ? 'Remove from Comfort Space' : 'Add to Comfort Space'}
-              >
-                <Coffee className="h-4 w-4" />
-              </button>
+              {!isBucketList && (
+                <button
+                  type="button"
+                  onClick={() => onUpdate(item.id, { isComfort: !item.isComfort })}
+                  aria-label={item.isComfort ? 'Remove from Comfort Space' : 'Add to Comfort Space'}
+                  aria-pressed={Boolean(item.isComfort)}
+                  className={`flex h-8 w-8 items-center justify-center border transition-colors duration-150 sm:h-9 sm:w-9 ${
+                    item.isComfort
+                      ? 'border-amber-500 bg-[#000000] text-amber-300'
+                      : 'border-[#2A2A2A] bg-[#000000] text-[#888888] hover:border-[#FF2A2A] hover:text-white'
+                  }`}
+                  title={item.isComfort ? 'Remove from Comfort Space' : 'Add to Comfort Space'}
+                >
+                  <Coffee className="h-4 w-4" />
+                </button>
+              )}
 
-              <button
-                type="button"
-                onClick={() => onUpdate(item.id, { isFavorite: !item.isFavorite })}
-                aria-label={item.isFavorite ? 'Remove from Hall of Fame' : 'Feature in Hall of Fame'}
-                aria-pressed={Boolean(item.isFavorite)}
-                className={`flex h-8 w-8 items-center justify-center border transition-colors duration-150 sm:h-9 sm:w-9 ${
-                  item.isFavorite
-                    ? 'border-rose-500 bg-[#000000] text-rose-400'
-                    : 'border-[#2A2A2A] bg-[#000000] text-[#888888] hover:border-[#FF2A2A] hover:text-white'
-                }`}
-                title={item.isFavorite ? 'Remove from Hall of Fame' : 'Feature in Hall of Fame'}
-              >
-                <Heart
-                  className={`h-4 w-4 ${item.isFavorite ? 'fill-rose-500 text-rose-500' : ''}`}
-                />
-              </button>
+              {!isBucketList && (
+                <button
+                  type="button"
+                  onClick={() => onUpdate(item.id, { isFavorite: !item.isFavorite })}
+                  aria-label={item.isFavorite ? 'Remove from Hall of Fame' : 'Feature in Hall of Fame'}
+                  aria-pressed={Boolean(item.isFavorite)}
+                  className={`flex h-8 w-8 items-center justify-center border transition-colors duration-150 sm:h-9 sm:w-9 ${
+                    item.isFavorite
+                      ? 'border-rose-500 bg-[#000000] text-rose-400'
+                      : 'border-[#2A2A2A] bg-[#000000] text-[#888888] hover:border-[#FF2A2A] hover:text-white'
+                  }`}
+                  title={item.isFavorite ? 'Remove from Hall of Fame' : 'Feature in Hall of Fame'}
+                >
+                  <Heart
+                    className={`h-4 w-4 ${item.isFavorite ? 'fill-rose-500 text-rose-500' : ''}`}
+                  />
+                </button>
+              )}
             </div>
           </div>
         </div>
 
         <div className="space-y-6 p-5 sm:p-7">
-          <div>
-            <span className="mb-2 block text-[11px] font-semibold tracking-wider text-[#666666] uppercase">
-              Your Verdict
-            </span>
-            <VerdictSelector
-              value={item.ratingTier}
-              onChange={handleVerdictChange}
-              layoutId={`detail-verdict-${item.id}`}
-            />
+          {!isBucketList && (
+            <div>
+              <span className="mb-2 block text-[11px] font-semibold tracking-wider text-[#666666] uppercase">
+                Your Verdict
+              </span>
+              <VerdictSelector
+                value={item.ratingTier}
+                onChange={handleVerdictChange}
+                layoutId={`detail-verdict-${item.id}`}
+              />
 
-            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <button
-                type="button"
-                aria-pressed={Boolean(item.isComfort)}
-                onClick={() => onUpdate(item.id, { isComfort: !item.isComfort })}
-                className={`flex items-center justify-between border px-3.5 py-2.5 text-xs font-semibold transition-colors ${
-                  item.isComfort
-                    ? 'border-amber-500 bg-[#140D02] text-amber-200'
-                    : 'border-[#1A1A1A] bg-[#000000] text-[#CCCCCC] hover:border-[#FF2A2A] hover:text-white'
-                }`}
-              >
-                <span className="inline-flex items-center gap-2">
-                  <Coffee
-                    className={`h-4 w-4 ${item.isComfort ? 'text-amber-300' : 'text-[#888888]'}`}
-                  />
-                  <span>Comfort Space</span>
-                </span>
-                <span
-                  className={`font-mono text-[10px] tracking-wider uppercase ${
-                    item.isComfort ? 'text-amber-300' : 'text-[#666666]'
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  aria-pressed={Boolean(item.isComfort)}
+                  onClick={() => onUpdate(item.id, { isComfort: !item.isComfort })}
+                  className={`flex items-center justify-between border px-3.5 py-2.5 text-xs font-semibold transition-colors ${
+                    item.isComfort
+                      ? 'border-amber-500 bg-[#140D02] text-amber-200'
+                      : 'border-[#1A1A1A] bg-[#000000] text-[#CCCCCC] hover:border-[#FF2A2A] hover:text-white'
                   }`}
                 >
-                  {item.isComfort ? 'Pinned' : 'Add'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                aria-pressed={Boolean(item.isFavorite)}
-                onClick={() => onUpdate(item.id, { isFavorite: !item.isFavorite })}
-                className={`flex items-center justify-between border px-3.5 py-2.5 text-xs font-semibold transition-colors ${
-                  item.isFavorite
-                    ? 'border-[#FF2A2A] bg-[#140505] text-white'
-                    : 'border-[#1A1A1A] bg-[#000000] text-[#CCCCCC] hover:border-[#FF2A2A] hover:text-white'
-                }`}
-              >
-                <span className="inline-flex items-center gap-2">
-                  <Heart
-                    className={`h-4 w-4 ${
-                      item.isFavorite ? 'fill-[#FF2A2A] text-[#FF2A2A]' : 'text-[#888888]'
+                  <span className="inline-flex items-center gap-2">
+                    <Coffee
+                      className={`h-4 w-4 ${item.isComfort ? 'text-amber-300' : 'text-[#888888]'}`}
+                    />
+                    <span>Comfort Space</span>
+                  </span>
+                  <span
+                    className={`font-mono text-[10px] tracking-wider uppercase ${
+                      item.isComfort ? 'text-amber-300' : 'text-[#666666]'
                     }`}
-                  />
-                  <span>Hall of Fame</span>
-                </span>
-                <span
-                  className={`font-mono text-[10px] tracking-wider uppercase ${
-                    item.isFavorite ? 'text-[#FF2A2A]' : 'text-[#666666]'
+                  >
+                    {item.isComfort ? 'Pinned' : 'Add'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  aria-pressed={Boolean(item.isFavorite)}
+                  onClick={() => onUpdate(item.id, { isFavorite: !item.isFavorite })}
+                  className={`flex items-center justify-between border px-3.5 py-2.5 text-xs font-semibold transition-colors ${
+                    item.isFavorite
+                      ? 'border-[#FF2A2A] bg-[#140505] text-white'
+                      : 'border-[#1A1A1A] bg-[#000000] text-[#CCCCCC] hover:border-[#FF2A2A] hover:text-white'
                   }`}
                 >
-                  {item.isFavorite ? 'Featured' : 'Feature'}
-                </span>
-              </button>
+                  <span className="inline-flex items-center gap-2">
+                    <Heart
+                      className={`h-4 w-4 ${
+                        item.isFavorite ? 'fill-[#FF2A2A] text-[#FF2A2A]' : 'text-[#888888]'
+                      }`}
+                    />
+                    <span>Hall of Fame</span>
+                  </span>
+                  <span
+                    className={`font-mono text-[10px] tracking-wider uppercase ${
+                      item.isFavorite ? 'text-[#FF2A2A]' : 'text-[#666666]'
+                    }`}
+                  >
+                    {item.isFavorite ? 'Featured' : 'Feature'}
+                  </span>
+                </button>
+              </div>
+
+              {playlists.length > 0 && onTogglePlaylistItem && (
+                <div className="relative mt-2">
+                  <button
+                    type="button"
+                    aria-expanded={playlistsOpen}
+                    onClick={() => setPlaylistsOpen((prev) => !prev)}
+                    className={`flex w-full items-center justify-between border px-3.5 py-2 text-xs font-semibold transition-colors ${
+                      playlists.some((pl) => pl.itemIds.includes(item.id))
+                        ? 'border-[#FF2A2A] bg-[#140505] text-white'
+                        : 'border-[#1A1A1A] bg-[#000000] text-[#CCCCCC] hover:border-[#FF2A2A] hover:text-white'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <ListMusic className="h-3.5 w-3.5 text-[#FF2A2A]" />
+                      <span>Playlists</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 font-mono text-[10px] tracking-wider text-[#888888] uppercase">
+                      <span>
+                        {playlists.filter((pl) => pl.itemIds.includes(item.id)).length} /{' '}
+                        {playlists.length}
+                      </span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                          playlistsOpen ? 'rotate-180 text-[#FF2A2A]' : ''
+                        }`}
+                      />
+                    </span>
+                  </button>
+
+                  {playlistsOpen && (
+                    <div className="mt-1 space-y-1 border border-[#242424] bg-[#000000] p-2">
+                      {playlists.map((pl) => {
+                        const included = pl.itemIds.includes(item.id)
+                        return (
+                          <button
+                            key={pl.id}
+                            type="button"
+                            role="checkbox"
+                            aria-checked={included}
+                            onClick={() => onTogglePlaylistItem(pl.id, item.id)}
+                            className={`flex w-full items-center justify-between gap-2 border px-2.5 py-1.5 text-left text-xs transition-colors ${
+                              included
+                                ? 'border-[#FF2A2A]/70 bg-[#140505] text-white'
+                                : 'border-[#141414] bg-[#000000] text-[#B3B3B3] hover:border-[#2A2A2A] hover:text-white'
+                            }`}
+                          >
+                            <span className="flex min-w-0 items-center gap-2">
+                              <span
+                                className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center border ${
+                                  included
+                                    ? 'border-[#FF2A2A] bg-[#FF2A2A] text-white'
+                                    : 'border-[#333333] bg-[#000000]'
+                                }`}
+                              >
+                                {included && <Check className="h-2.5 w-2.5" />}
+                              </span>
+                              <span className="truncate font-medium">{pl.name}</span>
+                            </span>
+                            <span className="shrink-0 font-mono text-[10px] text-[#666666]">
+                              {pl.itemIds.length}
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
-          </div>
+          )}
 
           <p className="text-sm leading-relaxed text-[#E0E0E0] sm:text-[15px]">
             {item.overview || 'No synopsis recorded for this title.'}
           </p>
 
-          {!editing ? (
-            <div className="border border-[#1A1A1A] border-l-2 border-l-[#FF2A2A] bg-[#000000] p-4">
-              <div className="mb-1.5 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs font-semibold tracking-wider text-white uppercase">
-                  <Bookmark className="h-3.5 w-3.5 text-[#FF2A2A]" />
-                  <span>Memory Note</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setEditing(true)}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-[#888888] transition-colors hover:text-white"
-                >
-                  <PenLine className="h-3 w-3" /> Edit
-                </button>
+          {/* Self-contained Personal Note section — strictly isolated from card deletion */}
+          <div className="border border-[#1A1A1A] border-l-2 border-l-[#FF2A2A] bg-[#000000] p-4">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold tracking-wider text-white uppercase">
+                <Bookmark className="h-3.5 w-3.5 text-[#FF2A2A]" />
+                <span>Personal Note</span>
               </div>
-              {item.memoryNote ? (
+
+              {!editingNote && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingNote(true)}
+                    className="inline-flex items-center gap-1 border border-[#242424] bg-[#000000] px-2.5 py-1 text-xs font-medium text-[#CCCCCC] transition-colors hover:border-[#FF2A2A] hover:text-white"
+                  >
+                    <PenLine className="h-3 w-3" />
+                    <span>{hasSavedNote ? 'Edit Note' : 'Add Note'}</span>
+                  </button>
+                  {hasSavedNote && (
+                    <button
+                      type="button"
+                      onClick={handleClearNote}
+                      className="inline-flex items-center gap-1 border border-[#242424] bg-[#000000] px-2.5 py-1 text-xs font-medium text-[#999999] transition-colors hover:border-[#FF2A2A] hover:text-white"
+                    >
+                      <Eraser className="h-3 w-3" />
+                      <span>Clear Note</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {!editingNote ? (
+              hasSavedNote ? (
                 <p className="text-sm leading-relaxed whitespace-pre-line text-[#D4D4D4]">
                   {item.memoryNote}
                 </p>
               ) : (
                 <p className="text-sm italic text-[#666666]">
-                  No memory note saved yet.
+                  No personal note saved yet.
                 </p>
-              )}
-            </div>
-          ) : (
-            <form
-              onSubmit={handleSave}
-              className="space-y-4 border border-[#1A1A1A] bg-[#000000] p-4"
-            >
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-[#B3B3B3]">
-                  Memory Note
-                </label>
+              )
+            ) : (
+              <form onSubmit={handleSaveNote} className="space-y-3">
                 <textarea
+                  ref={noteTextareaRef}
                   rows={3}
                   value={memoryNote}
                   onChange={(e) => setMemoryNote(e.target.value)}
                   placeholder="Favorite quote, unforgettable scene, or personal memory..."
                   className="w-full border border-[#2A2A2A] bg-[#000000] px-3 py-2 text-base text-white placeholder-[#555555] focus:border-[#FF2A2A] focus:outline-none sm:text-sm"
                 />
-              </div>
 
-              <button
-                type="button"
-                onClick={() => setShowAdvanced((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#888888] hover:text-white"
-              >
-                <ChevronDown
-                  className={`h-3.5 w-3.5 transition-transform duration-200 ${
-                    showAdvanced ? 'rotate-180' : ''
-                  }`}
-                />
-                <span>{showAdvanced ? 'Hide extra fields' : 'Date, tags & image URLs'}</span>
-              </button>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    {canClearNote && (
+                      <button
+                        type="button"
+                        onClick={handleClearNote}
+                        className="inline-flex items-center gap-1.5 border border-[#242424] bg-[#000000] px-3 py-1.5 text-xs font-medium text-[#B3B3B3] transition-colors hover:border-[#FF2A2A] hover:text-white"
+                      >
+                        <Eraser className="h-3.5 w-3.5" />
+                        <span>Clear Note</span>
+                      </button>
+                    )}
+                  </div>
 
-              <AnimatePresence initial={false}>
-                {showAdvanced && (
-                  <motion.div
-                    initial={{ opacity: 0, height: 0 }}
-                    animate={{ opacity: 1, height: 'auto' }}
-                    exit={{ opacity: 0, height: 0 }}
-                    transition={{ duration: 0.24, ease: EASE }}
-                    className="space-y-4 overflow-hidden"
-                  >
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleCancelNoteEdit}
+                      className="border border-[#2A2A2A] bg-[#000000] px-3.5 py-1.5 text-xs font-semibold text-[#B3B3B3] hover:text-white"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="inline-flex items-center gap-1.5 border border-[#FF2A2A] bg-[#E50914] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#FF2A2A]"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      <span>Save Note</span>
+                    </button>
+                  </div>
+                </div>
+              </form>
+            )}
+          </div>
+
+          {/* Separate Details & Image URLs Editor */}
+          <div className="border border-[#1A1A1A] bg-[#000000]">
+            <button
+              type="button"
+              onClick={() => setEditingDetails((prev) => !prev)}
+              className="flex w-full items-center justify-between px-4 py-3 text-xs font-semibold text-[#B3B3B3] transition-colors hover:text-white"
+            >
+              <span>Edit Details, Tags &amp; Image URLs</span>
+              <ChevronDown
+                className={`h-4 w-4 transition-transform duration-200 ${
+                  editingDetails ? 'rotate-180 text-[#FF2A2A]' : ''
+                }`}
+              />
+            </button>
+
+            <AnimatePresence initial={false}>
+              {editingDetails && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={{ duration: 0.24, ease: EASE }}
+                  className="overflow-hidden border-t border-[#1A1A1A]"
+                >
+                  <form noValidate onSubmit={handleSaveDetails} className="space-y-4 p-4">
+                    {detailsError && (
+                      <div
+                        role="alert"
+                        className="flex items-center gap-2 border border-[#FF2A2A] bg-[#140505] px-3 py-2 text-xs text-[#FF8A8A]"
+                      >
+                        <AlertCircle className="h-4 w-4 shrink-0 text-[#FF2A2A]" />
+                        <span>{detailsError}</span>
+                      </div>
+                    )}
+
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div>
                         <label className="mb-1.5 block text-xs font-medium text-[#B3B3B3]">
@@ -432,36 +667,35 @@ export function DetailModal({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-[#B3B3B3]">
-                          Vertical Poster URL
-                        </label>
-                        <input
-                          type="url"
-                          value={posterUrlInput}
-                          onChange={(e) => setPosterUrlInput(e.target.value)}
-                          placeholder="https://..."
-                          className="w-full border border-[#2A2A2A] bg-[#000000] px-3 py-1.5 text-xs text-white placeholder-[#555555] focus:border-[#FF2A2A] focus:outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-[#B3B3B3]">
-                          Horizontal Backdrop URL
-                        </label>
-                        <input
-                          type="url"
-                          value={backdropUrlInput}
-                          onChange={(e) => setBackdropUrlInput(e.target.value)}
-                          placeholder="https://..."
-                          className="w-full border border-[#2A2A2A] bg-[#000000] px-3 py-1.5 text-xs text-white placeholder-[#555555] focus:border-[#FF2A2A] focus:outline-none"
-                        />
-                      </div>
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <ImageUrlField
+                        id={`detail-poster-url-${item.id}`}
+                        label="Vertical Poster URL"
+                        value={posterUrlInput}
+                        onChange={(val) => {
+                          setPosterUrlInput(val)
+                          if (detailsError) setDetailsError('')
+                        }}
+                        aspect="poster"
+                        previewAlt={`${item.title} poster preview`}
+                      />
+
+                      <ImageUrlField
+                        id={`detail-backdrop-url-${item.id}`}
+                        label="Horizontal Backdrop URL"
+                        value={backdropUrlInput}
+                        onChange={(val) => {
+                          setBackdropUrlInput(val)
+                          if (detailsError) setDetailsError('')
+                        }}
+                        aspect="backdrop"
+                        previewAlt={`${item.title} backdrop preview`}
+                      />
                     </div>
 
                     <div>
                       <label className="mb-1.5 block text-xs font-medium text-[#B3B3B3]">
-                        Tags
+                        Custom Tags
                       </label>
                       <div className="flex gap-2">
                         <input
@@ -492,7 +726,7 @@ export function DetailModal({
                               key={tag}
                               className="inline-flex items-center gap-1 border border-[#2A2A2A] bg-[#000000] px-2.5 py-0.5 text-xs text-white"
                             >
-                              {tag}
+                              #{tag}
                               <button
                                 type="button"
                                 onClick={() => setTags(tags.filter((t) => t !== tag))}
@@ -506,60 +740,37 @@ export function DetailModal({
                         </div>
                       )}
                     </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#1A1A1A] pt-3">
-                {!confirmDelete ? (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDelete(true)}
-                    className="inline-flex items-center gap-1.5 text-xs font-medium text-rose-400 hover:underline"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    <span>Remove</span>
-                  </button>
-                ) : (
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onRemove(item.id)}
-                      className="border border-rose-500 bg-rose-600 px-3 py-1 text-xs font-semibold text-white"
-                    >
-                      Confirm Remove
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDelete(false)}
-                      className="border border-[#2A2A2A] px-2.5 py-1 text-xs text-[#B3B3B3] hover:text-white"
-                    >
-                      Keep
-                    </button>
-                  </div>
-                )}
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditing(false)
-                      setShowAdvanced(false)
-                    }}
-                    className="border border-[#2A2A2A] px-3.5 py-1.5 text-xs font-semibold text-[#B3B3B3] hover:text-white"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="inline-flex items-center gap-1.5 border border-[#FF2A2A] bg-[#E50914] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#FF2A2A]"
-                  >
-                    <Check className="h-3.5 w-3.5" /> Save
-                  </button>
-                </div>
-              </div>
-            </form>
-          )}
+                    <div className="flex justify-end gap-2 border-t border-[#1A1A1A] pt-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCertification(item.certification || '')
+                          setDateWatched(item.dateWatched || '')
+                          setTags(item.customTags || [])
+                          setTagInput('')
+                          setPosterUrlInput(item.posterUrl || '')
+                          setBackdropUrlInput(item.backdropHeroUrl || item.backdropCardUrl || '')
+                          setDetailsError('')
+                          setEditingDetails(false)
+                        }}
+                        className="border border-[#2A2A2A] px-3.5 py-1.5 text-xs font-semibold text-[#B3B3B3] hover:text-white"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="inline-flex items-center gap-1.5 border border-[#FF2A2A] bg-[#E50914] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#FF2A2A]"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        <span>Save Details</span>
+                      </button>
+                    </div>
+                  </form>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[#1A1A1A] pt-4 text-xs text-[#888888]">
             <div className="space-y-1">
@@ -593,7 +804,12 @@ export function DetailModal({
                   {isGame ? 'Played' : 'Watched'} {item.dateWatched}
                 </span>
               )}
-              {!editing && onRefreshMetadata && (
+              {item.source === 'manual' && (
+                <span className="border border-[#242424] bg-[#000000] px-2 py-0.5 font-mono text-[10px] tracking-wider text-[#888888] uppercase">
+                  Manual Entry
+                </span>
+              )}
+              {onRefreshMetadata && item.source !== 'manual' && (
                 <button
                   type="button"
                   disabled={refreshingMeta}
@@ -608,37 +824,60 @@ export function DetailModal({
                   className="inline-flex items-center gap-1.5 text-[#888888] transition-colors hover:text-white disabled:opacity-50"
                   title="Re-fetch posters & metadata for this title"
                 >
-                  <RefreshCw className={`h-3 w-3 ${refreshingMeta ? 'animate-spin text-[#FF2A2A]' : ''}`} />
+                  {refreshingMeta ? (
+                    <DeepCutLoader size={14} />
+                  ) : (
+                    <RefreshCw className="h-3 w-3" />
+                  )}
                   <span>{refreshingMeta ? 'Refreshing…' : 'Refresh Art & Metadata'}</span>
                 </button>
               )}
-              {!editing &&
-                (!confirmDelete ? (
+            </div>
+          </div>
+
+          {/* Dedicated Footer Danger Zone — completely isolated from Personal Note controls */}
+          <div className="border border-[#2A1010] bg-[#0A0303] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="font-mono text-[10px] font-semibold tracking-wider text-[#FF2A2A] uppercase">
+                  Danger Zone
+                </p>
+                <p className="mt-0.5 text-xs text-[#999999]">
+                  {isBucketList
+                    ? 'Permanently remove this title from your Bucket List.'
+                    : 'Permanently delete this title and its note from your Archive.'}
+                </p>
+              </div>
+
+              {!confirmDelete ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  className="inline-flex items-center gap-1.5 border border-[#FF2A2A]/60 bg-[#000000] px-3.5 py-2 text-xs font-semibold text-[#FF8A8A] transition-colors hover:border-[#FF2A2A] hover:bg-[#140505] hover:text-white"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>
+                    {isBucketList ? 'Remove Title from Bucket List' : 'Delete Title from Archive'}
+                  </span>
+                </button>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setConfirmDelete(true)}
-                    className="text-[#666666] transition-colors hover:text-rose-400"
+                    onClick={() => onRemove(item.id)}
+                    className="border border-[#FF2A2A] bg-[#E50914] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#FF2A2A]"
                   >
-                    Remove
+                    Confirm Delete
                   </button>
-                ) : (
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onRemove(item.id)}
-                      className="border border-rose-500 bg-rose-600 px-2.5 py-1 text-white"
-                    >
-                      Confirm
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDelete(false)}
-                      className="text-[#888888] hover:text-white"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                ))}
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(false)}
+                    className="border border-[#2A2A2A] bg-[#000000] px-3 py-1.5 text-xs font-semibold text-[#CCCCCC] hover:text-white"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>

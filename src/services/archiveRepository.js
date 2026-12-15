@@ -13,6 +13,8 @@ const RAPID_BACKFILL_KICKSTART_PREFIX = 'deepcut.rapidbackfill.kickstart.v1.'
 
 const VAULT_ENTRIES_TABLE = 'vault_entries'
 const USER_SETTINGS_TABLE = 'user_settings'
+const USER_PLAYLISTS_TABLE = 'user_playlists'
+const SHARED_LISTS_TABLE = 'shared_lists'
 const INITIAL_VAULT_PAGE_SIZE = 100
 const BACKGROUND_VAULT_PAGE_SIZE = 400
 
@@ -138,10 +140,13 @@ export function normalizeItem(item, defaultMediaType = 'movie') {
         ? 'tv'
         : 'movie'
 
+  const isManual =
+    item.source === 'manual' || String(item.id || '').startsWith('manual:')
+
   return {
     id: String(item.id || `custom-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`),
-    source: item.source || (mediaType === 'game' ? 'steam' : 'tmdb'),
-    externalId: item.externalId ?? item.id,
+    source: isManual ? 'manual' : item.source || (mediaType === 'game' ? 'steam' : 'tmdb'),
+    externalId: isManual ? (item.externalId ?? '') : (item.externalId ?? item.id),
     mediaType,
     originalLanguage: normalizeLanguageCode(item.originalLanguage || item.original_language || ''),
     title: String(item.title || 'Untitled'),
@@ -160,7 +165,7 @@ export function normalizeItem(item, defaultMediaType = 'movie') {
     posterUrl: item.posterUrl || null,
     backdropCardUrl: item.backdropCardUrl || null,
     backdropHeroUrl: item.backdropHeroUrl || item.backdropCardUrl || null,
-    memoryNote: String(item.memoryNote || ''),
+    memoryNote: String(item.memoryNote ?? ''),
     customTags: Array.isArray(item.customTags) ? item.customTags.filter(Boolean) : [],
     dateWatched: item.dateWatched ? String(item.dateWatched).trim() : '',
     addedAt:
@@ -590,4 +595,215 @@ export function hasSeenRapidBackfillKickstart(userId) {
 export function markRapidBackfillKickstartSeen(userId) {
   if (!userId) return
   storageSet(`${RAPID_BACKFILL_KICKSTART_PREFIX}${userId}`, 'true')
+}
+
+function mapPlaylistRow(row) {
+  return {
+    id: row.id,
+    section: row.section === 'games' ? 'games' : 'cinema',
+    name: String(row.name || 'Untitled Playlist'),
+    itemIds: Array.isArray(row.item_ids) ? row.item_ids.filter(Boolean) : [],
+    createdAt: row.created_at || null,
+    updatedAt: row.updated_at || null,
+  }
+}
+
+export async function fetchUserPlaylists(userId) {
+  const client = requireSupabase()
+  const { data, error } = await client
+    .from(USER_PLAYLISTS_TABLE)
+    .select('id,section,name,item_ids,created_at,updated_at')
+    .eq('user_id', userId)
+    .order('updated_at', { ascending: false })
+    .order('created_at', { ascending: false })
+
+  if (error) throw error
+  return (data || []).map(mapPlaylistRow)
+}
+
+export async function createUserPlaylist(userId, { section = 'cinema', name, itemIds = [] }) {
+  const client = requireSupabase()
+  const trimmedName = String(name || '').trim()
+  if (!trimmedName) throw new Error('Playlist name is required.')
+  const uniqueIds = Array.from(new Set((itemIds || []).map(String).filter(Boolean)))
+
+  const { data, error } = await client
+    .from(USER_PLAYLISTS_TABLE)
+    .insert({
+      user_id: userId,
+      section: section === 'games' ? 'games' : 'cinema',
+      name: trimmedName,
+      item_ids: uniqueIds,
+    })
+    .select('id,section,name,item_ids,created_at,updated_at')
+    .single()
+
+  if (error) throw error
+  return mapPlaylistRow(data)
+}
+
+export async function updateUserPlaylist(userId, playlistId, { name, itemIds } = {}) {
+  const client = requireSupabase()
+  const patch = {
+    updated_at: new Date().toISOString(),
+  }
+  if (name !== undefined) {
+    const trimmed = String(name || '').trim()
+    if (!trimmed) throw new Error('Playlist name is required.')
+    patch.name = trimmed
+  }
+  if (itemIds !== undefined) {
+    patch.item_ids = Array.from(new Set((itemIds || []).map(String).filter(Boolean)))
+  }
+
+  const { data, error } = await client
+    .from(USER_PLAYLISTS_TABLE)
+    .update(patch)
+    .eq('user_id', userId)
+    .eq('id', playlistId)
+    .select('id,section,name,item_ids,created_at,updated_at')
+    .single()
+
+  if (error) throw error
+  return mapPlaylistRow(data)
+}
+
+export async function deleteUserPlaylist(userId, playlistId) {
+  const client = requireSupabase()
+  const { error } = await client
+    .from(USER_PLAYLISTS_TABLE)
+    .delete()
+    .eq('user_id', userId)
+    .eq('id', playlistId)
+
+  if (error) throw error
+}
+
+const SLUG_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
+
+function generateShortSlug(length = 9) {
+  const chars = []
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(length)
+    crypto.getRandomValues(bytes)
+    for (let i = 0; i < length; i += 1) {
+      chars.push(SLUG_ALPHABET[bytes[i] % SLUG_ALPHABET.length])
+    }
+    return chars.join('')
+  }
+  for (let i = 0; i < length; i += 1) {
+    chars.push(SLUG_ALPHABET[Math.floor(Math.random() * SLUG_ALPHABET.length)])
+  }
+  return chars.join('')
+}
+
+/**
+ * Strictly strips all personal notes, watch dates, tags, overview, cast, flags,
+ * and user identity before publishing a public list snapshot.
+ */
+export function sanitizeItemsForListShare(items) {
+  if (!Array.isArray(items)) return []
+  return items.map((item) => ({
+    title: String(item?.title || 'Untitled'),
+    releaseYear: item?.releaseYear ? String(item.releaseYear) : '',
+    mediaType: item?.mediaType || 'movie',
+    posterUrl: item?.posterUrl || '',
+    backdropCardUrl: item?.backdropCardUrl || '',
+    ratingTier: item?.ratingTier || 'go_for_it',
+    externalId:
+      item?.externalId !== undefined && item?.externalId !== null
+        ? String(item.externalId)
+        : '',
+    source: item?.source || '',
+    platforms: Array.isArray(item?.platforms) ? item.platforms.filter(Boolean) : [],
+  }))
+}
+
+export async function createSharedList(userId, { section = 'cinema', title, items }) {
+  const client = requireSupabase()
+  const safeSection = section === 'games' ? 'games' : 'cinema'
+  const cleanTitle = String(title || '').trim()
+  if (!cleanTitle) throw new Error('List title is required.')
+  const sanitizedItems = sanitizeItemsForListShare(items)
+  if (sanitizedItems.length === 0) throw new Error('Select at least 1 title to share.')
+
+  let lastError = null
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const slug = generateShortSlug(9)
+    const { data, error } = await client
+      .from(SHARED_LISTS_TABLE)
+      .insert({
+        slug,
+        user_id: userId,
+        section: safeSection,
+        title: cleanTitle,
+        items: sanitizedItems,
+      })
+      .select('id,slug,section,title,items,created_at')
+      .single()
+
+    if (!error) {
+      const origin = typeof window !== 'undefined' ? window.location.origin : ''
+      return {
+        id: data.id,
+        slug: data.slug,
+        section: data.section,
+        title: data.title,
+        items: Array.isArray(data.items) ? data.items : sanitizedItems,
+        createdAt: data.created_at,
+        url: `${origin}/?list=${data.slug}`,
+      }
+    }
+    lastError = error
+    if (error.code !== '23505') break
+  }
+
+  throw lastError || new Error('Could not create shared list link.')
+}
+
+export async function fetchSharedListBySlug(slug) {
+  const cleanSlug = String(slug || '').trim()
+  if (!cleanSlug) return null
+  const client = requireSupabase()
+  const { data, error } = await client.rpc('get_shared_list', { p_slug: cleanSlug })
+  if (error) throw error
+  const row = Array.isArray(data) ? data[0] || null : data || null
+  if (!row) return null
+  return {
+    slug: row.slug,
+    section: row.section === 'games' ? 'games' : 'cinema',
+    title: String(row.title || 'Shared List'),
+    items: sanitizeItemsForListShare(Array.isArray(row.items) ? row.items : []),
+    createdAt: row.created_at || null,
+  }
+}
+
+export async function fetchOwnSharedLists(userId) {
+  const client = requireSupabase()
+  const { data, error } = await client
+    .from(SHARED_LISTS_TABLE)
+    .select('id,slug,section,title,items,created_at')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+
+  if (error) throw error
+  return (data || []).map((row) => ({
+    id: row.id,
+    slug: row.slug,
+    section: row.section === 'games' ? 'games' : 'cinema',
+    title: String(row.title || 'Shared List'),
+    itemCount: Array.isArray(row.items) ? row.items.length : 0,
+    createdAt: row.created_at || null,
+  }))
+}
+
+export async function deleteSharedList(userId, id) {
+  const client = requireSupabase()
+  const { error } = await client
+    .from(SHARED_LISTS_TABLE)
+    .delete()
+    .eq('user_id', userId)
+    .eq('id', id)
+
+  if (error) throw error
 }

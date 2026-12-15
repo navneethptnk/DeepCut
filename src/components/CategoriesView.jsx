@@ -1,15 +1,32 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { motion } from 'framer-motion'
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, Clock, Coffee, Heart, X } from 'lucide-react'
+import { AnimatePresence, motion } from 'framer-motion'
+import {
+  ArrowDownWideNarrow,
+  ArrowLeft,
+  ArrowUpNarrowWide,
+  Clock,
+  Coffee,
+  Heart,
+  ListMusic,
+  PenLine,
+  Plus,
+  Share2,
+  Trash2,
+  X,
+} from 'lucide-react'
 import {
   buildCategoryGroups,
   deriveItemFacets,
   sortItemsByOrder,
   STUDIO_CATEGORIES,
 } from '../utils/categorizer'
+import { buildOrderedArtworkSources } from '../utils/mediaAspect'
 import { RATING_TIERS } from '../utils/ratings'
 import { ArchiveCard } from './ArchiveCard'
 import { CarouselRow } from './CarouselRow'
+import { CinemaImage } from './CinemaImage'
+import { PlaylistEditorModal } from './PlaylistEditorModal'
+import { ShareListModal } from './ShareListModal'
 
 const EASE = [0.22, 1, 0.36, 1]
 const ALL_TITLES_PAGE_SIZE = 24
@@ -53,6 +70,12 @@ export function CategoriesView({
   preferredLanguages = [],
   hallOfFameMode = 'favorites_or_perfect',
   initialFocus = null,
+  playlists = [],
+  onCreatePlaylist,
+  onUpdatePlaylist,
+  onDeletePlaylist,
+  onCreateShareList,
+  onToast,
   onOpenDetails,
   onEditNote,
   onPinToHero,
@@ -96,6 +119,36 @@ export function CategoriesView({
   const [visibleRowCount, setVisibleRowCount] = useState(INITIAL_ROW_COUNT)
   const gridSentinelRef = useRef(null)
   const rowsSentinelRef = useRef(null)
+
+  const [shareListTarget, setShareListTarget] = useState(null)
+  const [playlistEditorTarget, setPlaylistEditorTarget] = useState(null)
+  const [activePlaylistId, setActivePlaylistId] = useState(null)
+  const [confirmDeletePlaylistId, setConfirmDeletePlaylistId] = useState(null)
+  const [deletingPlaylistId, setDeletingPlaylistId] = useState(null)
+
+  const sectionPlaylists = useMemo(
+    () => (playlists || []).filter((p) => p.section === section),
+    [playlists, section]
+  )
+
+  const itemsById = useMemo(() => new Map(items.map((item) => [item.id, item])), [items])
+
+  const resolvedPlaylists = useMemo(
+    () =>
+      sectionPlaylists.map((pl) => ({
+        ...pl,
+        resolvedItems: (pl.itemIds || []).map((id) => itemsById.get(id)).filter(Boolean),
+      })),
+    [sectionPlaylists, itemsById]
+  )
+
+  const activePlaylist = useMemo(
+    () =>
+      activePlaylistId
+        ? resolvedPlaylists.find((pl) => pl.id === activePlaylistId) || null
+        : null,
+    [activePlaylistId, resolvedPlaylists]
+  )
 
   const effectiveLanguages = useMemo(
     () => (isGames ? [] : preferredLanguages),
@@ -342,7 +395,28 @@ export function CategoriesView({
     else setSelectedGenres([group.name])
   }
 
-  if (items.length === 0) {
+  const handleSavePlaylist = async ({ id, name, itemIds }) => {
+    if (id) {
+      await onUpdatePlaylist?.(id, { name, itemIds })
+    } else {
+      const created = await onCreatePlaylist?.({ section, name, itemIds })
+      if (created?.id) setActivePlaylistId(created.id)
+    }
+  }
+
+  const handleConfirmDeletePlaylist = async (playlistId) => {
+    if (deletingPlaylistId) return
+    setDeletingPlaylistId(playlistId)
+    try {
+      await onDeletePlaylist?.(playlistId)
+      if (activePlaylistId === playlistId) setActivePlaylistId(null)
+      setConfirmDeletePlaylistId(null)
+    } finally {
+      setDeletingPlaylistId(null)
+    }
+  }
+
+  if (items.length === 0 && sectionPlaylists.length === 0) {
     return (
       <section className="mx-auto max-w-[1680px] px-4 pt-[calc(env(safe-area-inset-top)+6rem)] text-center sm:px-8 sm:pt-[calc(env(safe-area-inset-top)+7rem)] lg:px-12">
         <div className="mx-auto max-w-md border border-[#1A1A1A] bg-[#000000] p-8">
@@ -376,16 +450,22 @@ export function CategoriesView({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="font-display text-2xl font-extrabold text-white sm:text-3xl">
-              {browseMode === 'all_titles' ? 'All Titles' : 'Categories'}
+              {browseMode === 'all_titles'
+                ? 'All Titles'
+                : browseMode === 'playlists'
+                  ? 'Playlists'
+                  : 'Categories'}
             </h1>
             <p className="mt-1 text-xs text-[#888888] sm:text-sm">
               {browseMode === 'all_titles'
                 ? `${allFilteredItems.length} of ${items.length} ${
                     isGames ? 'games' : 'titles'
                   } in your vault`
-                : isGames
-                  ? 'Filter by game genre, studio, franchise, and release year'
-                  : 'Combine languages, genres, studios, franchises, and release year'}
+                : browseMode === 'playlists'
+                  ? 'Optional custom collections — share any playlist with a single link'
+                  : isGames
+                    ? 'Filter by game genre, studio, franchise, and release year'
+                    : 'Combine languages, genres, studios, franchises, and release year'}
             </p>
           </div>
 
@@ -397,6 +477,13 @@ export function CategoriesView({
             {[
               { id: 'all_titles', label: `All Titles (${items.length})` },
               { id: 'categories', label: `By Category (${groups.length})` },
+              {
+                id: 'playlists',
+                label:
+                  sectionPlaylists.length > 0
+                    ? `Playlists (${sectionPlaylists.length})`
+                    : 'Playlists',
+              },
             ].map((modeOpt) => {
               const active = browseMode === modeOpt.id
               return (
@@ -405,7 +492,13 @@ export function CategoriesView({
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  onClick={() => setBrowseMode(modeOpt.id)}
+                  onClick={() => {
+                    setBrowseMode(modeOpt.id)
+                    if (modeOpt.id !== 'playlists') {
+                      setActivePlaylistId(null)
+                      setConfirmDeletePlaylistId(null)
+                    }
+                  }}
                   className={`border-r border-[#1A1A1A] px-3 py-1.5 text-xs font-semibold transition-colors last:border-r-0 ${
                     active
                       ? 'bg-[#FF2A2A] text-white'
@@ -611,7 +704,7 @@ export function CategoriesView({
             )}
           </div>
         </>
-      ) : (
+      ) : browseMode === 'categories' ? (
         <>
           <div className="mx-auto max-w-[1680px] border-b border-[#1A1A1A] px-4 py-4 sm:px-8 lg:px-12">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -778,7 +871,7 @@ export function CategoriesView({
 
           {hasActiveCategoryFilters ? (
             <div className="mx-auto max-w-[1680px] px-4 pt-8 sm:px-8 lg:px-12">
-              <div className="mb-5 flex flex-wrap items-baseline justify-between gap-2">
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="font-display text-xl font-bold text-white">
                     {activeFilterSummary}
@@ -790,13 +883,30 @@ export function CategoriesView({
                       ` · ${sortOrder === 'newest' ? 'Newest to Oldest' : 'Oldest to Newest'}`}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={clearAllCategoryFilters}
-                  className="text-xs font-medium text-[#888888] hover:text-white"
-                >
-                  Show all categories
-                </button>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {filteredCategoryItems.length > 0 && onCreateShareList && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setShareListTarget({
+                          title: activeFilterSummary,
+                          items: filteredCategoryItems,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 border border-[#242424] bg-[#000000] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:border-[#FF2A2A]"
+                    >
+                      <Share2 className="h-3.5 w-3.5 text-[#FF2A2A]" />
+                      <span>Share List</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={clearAllCategoryFilters}
+                    className="text-xs font-medium text-[#888888] hover:text-white"
+                  >
+                    Show all categories
+                  </button>
+                </div>
               </div>
 
               {filteredCategoryItems.length === 0 ? (
@@ -862,6 +972,11 @@ export function CategoriesView({
                   items={group.items}
                   maxItems={14}
                   onViewMore={() => openGroupFilter(group)}
+                  onShareRow={
+                    onCreateShareList
+                      ? () => setShareListTarget({ title: group.name, items: group.items })
+                      : null
+                  }
                   onOpenDetails={onOpenDetails}
                   onEditNote={onEditNote}
                   onPinToHero={onPinToHero}
@@ -888,7 +1003,286 @@ export function CategoriesView({
             </div>
           )}
         </>
+      ) : null}
+
+      {browseMode === 'playlists' && (
+        <div className="mx-auto max-w-[1680px] px-4 pt-6 sm:px-8 lg:px-12">
+          {activePlaylist ? (
+            <div>
+              <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-[#1A1A1A] pb-4">
+                <div className="flex items-center gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setActivePlaylistId(null)}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center border border-[#242424] bg-[#000000] text-[#CCCCCC] transition-colors hover:border-[#FF2A2A] hover:text-white"
+                    aria-label="Back to playlists"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                  </button>
+                  <div className="min-w-0">
+                    <h2 className="truncate font-display text-xl font-bold text-white">
+                      {activePlaylist.name}
+                    </h2>
+                    <p className="text-xs text-[#777777]">
+                      {activePlaylist.resolvedItems.length}{' '}
+                      {activePlaylist.resolvedItems.length === 1 ? 'title' : 'titles'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {activePlaylist.resolvedItems.length > 0 && onCreateShareList && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setShareListTarget({
+                          title: activePlaylist.name,
+                          items: activePlaylist.resolvedItems,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 border border-[#242424] bg-[#000000] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:border-[#FF2A2A]"
+                    >
+                      <Share2 className="h-3.5 w-3.5 text-[#FF2A2A]" />
+                      <span>Share List</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setPlaylistEditorTarget(activePlaylist)}
+                    className="inline-flex items-center gap-1.5 border border-[#242424] bg-[#000000] px-3 py-1.5 text-xs font-semibold text-[#CCCCCC] transition-colors hover:border-[#FF2A2A] hover:text-white"
+                  >
+                    <PenLine className="h-3.5 w-3.5" />
+                    <span>Edit</span>
+                  </button>
+                </div>
+              </div>
+
+              {activePlaylist.resolvedItems.length === 0 ? (
+                <div className="border border-[#1A1A1A] bg-[#000000] p-8 text-center">
+                  <p className="font-display text-base font-bold text-white">
+                    This playlist is empty
+                  </p>
+                  <p className="mt-1 text-xs text-[#888888]">
+                    Edit this playlist to add titles from your archive.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setPlaylistEditorTarget(activePlaylist)}
+                    className="mt-4 inline-flex items-center gap-1.5 border border-[#FF2A2A] bg-[#E50914] px-4 py-2 text-xs font-bold text-white hover:bg-[#FF2A2A]"
+                  >
+                    <PenLine className="h-3.5 w-3.5" />
+                    <span>Edit Titles</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:flex md:flex-wrap md:gap-4">
+                  {activePlaylist.resolvedItems.map((item) => (
+                    <ArchiveCard
+                      key={`playlist-${activePlaylist.id}-${item.id}`}
+                      item={item}
+                      gridMode
+                      onOpenDetails={onOpenDetails}
+                      onEditNote={onEditNote}
+                      onPinToHero={onPinToHero}
+                      onToggleFavorite={onToggleFavorite}
+                      onToggleComfort={onToggleComfort}
+                      onLongPress={onLongPress}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : resolvedPlaylists.length === 0 ? (
+            <div className="mx-auto max-w-md border border-[#1A1A1A] bg-[#000000] p-8 text-center">
+              <ListMusic className="mx-auto mb-3 h-8 w-8 text-[#555555]" />
+              <p className="font-display text-lg font-bold text-white">No playlists yet</p>
+              <p className="mt-1.5 text-xs leading-relaxed text-[#888888]">
+                Create an optional personal playlist to group favorite picks or build a shareable
+                recommendation list.
+              </p>
+              <button
+                type="button"
+                onClick={() => setPlaylistEditorTarget({ name: '', itemIds: [] })}
+                className="mt-5 inline-flex items-center gap-1.5 border border-[#FF2A2A] bg-[#E50914] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#FF2A2A]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Create Playlist</span>
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <p className="font-mono text-[11px] font-semibold tracking-wider text-[#777777] uppercase">
+                  {resolvedPlaylists.length}{' '}
+                  {resolvedPlaylists.length === 1 ? 'PLAYLIST' : 'PLAYLISTS'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setPlaylistEditorTarget({ name: '', itemIds: [] })}
+                  className="inline-flex items-center gap-1.5 border border-[#FF2A2A] bg-[#E50914] px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#FF2A2A]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Create Playlist</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {resolvedPlaylists.map((pl) => {
+                  const previewItems = pl.resolvedItems.slice(0, 4)
+                  const isConfirmingDelete = confirmDeletePlaylistId === pl.id
+
+                  return (
+                    <div
+                      key={pl.id}
+                      className="flex flex-col justify-between border border-[#1A1A1A] bg-[#000000] p-4 transition-colors hover:border-[#2E2E2E]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setActivePlaylistId(pl.id)}
+                        className="group text-left"
+                      >
+                        <div className="flex items-baseline justify-between gap-2">
+                          <h3 className="truncate font-display text-base font-bold text-white group-hover:text-[#FF2A2A]">
+                            {pl.name}
+                          </h3>
+                          <span className="shrink-0 font-mono text-[11px] text-[#777777]">
+                            {pl.resolvedItems.length}{' '}
+                            {pl.resolvedItems.length === 1 ? 'title' : 'titles'}
+                          </span>
+                        </div>
+
+                        <div className="mt-3 grid grid-cols-4 gap-1.5">
+                          {previewItems.length > 0 ? (
+                            previewItems.map((entry) => {
+                              const thumb =
+                                buildOrderedArtworkSources(
+                                  [entry.posterUrl, entry.backdropCardUrl],
+                                  'poster',
+                                  section,
+                                  entry
+                                )[0] || null
+                              return (
+                                <div
+                                  key={entry.id}
+                                  className="aspect-[2/3] overflow-hidden border border-[#1A1A1A] bg-[#050505]"
+                                >
+                                  <CinemaImage
+                                    src={thumb}
+                                    fallbackSrc={entry.backdropCardUrl}
+                                    alt={entry.title}
+                                    expectedOrientation="portrait"
+                                    className="h-full w-full"
+                                  />
+                                </div>
+                              )
+                            })
+                          ) : (
+                            <div className="col-span-4 flex aspect-[8/3] items-center justify-center border border-[#141414] bg-[#050505] text-[11px] text-[#555555]">
+                              Empty playlist
+                            </div>
+                          )}
+                        </div>
+                      </button>
+
+                      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#141414] pt-3">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setActivePlaylistId(pl.id)}
+                            className="border border-[#242424] bg-[#000000] px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:border-[#FF2A2A]"
+                          >
+                            Open
+                          </button>
+                          {pl.resolvedItems.length > 0 && onCreateShareList && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setShareListTarget({
+                                  title: pl.name,
+                                  items: pl.resolvedItems,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 border border-[#242424] bg-[#000000] px-2.5 py-1 text-[11px] font-semibold text-[#CCCCCC] transition-colors hover:border-[#FF2A2A] hover:text-white"
+                            >
+                              <Share2 className="h-3 w-3 text-[#FF2A2A]" />
+                              <span>Share List</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setPlaylistEditorTarget(pl)}
+                            aria-label={`Edit ${pl.name}`}
+                            className="flex h-7 w-7 items-center justify-center border border-[#242424] bg-[#000000] text-[#999999] transition-colors hover:border-[#FF2A2A] hover:text-white"
+                          >
+                            <PenLine className="h-3 w-3" />
+                          </button>
+
+                          {!isConfirmingDelete ? (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeletePlaylistId(pl.id)}
+                              aria-label={`Delete ${pl.name}`}
+                              className="flex h-7 w-7 items-center justify-center border border-[#242424] bg-[#000000] text-[#777777] transition-colors hover:border-[#FF2A2A] hover:text-[#FF8A8A]"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          ) : (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={deletingPlaylistId === pl.id}
+                                onClick={() => handleConfirmDeletePlaylist(pl.id)}
+                                className="border border-[#FF2A2A] bg-[#E50914] px-2 py-1 text-[10px] font-bold text-white hover:bg-[#FF2A2A] disabled:opacity-50"
+                              >
+                                Delete
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeletePlaylistId(null)}
+                                className="border border-[#242424] px-2 py-1 text-[10px] text-[#B3B3B3] hover:text-white"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+        </div>
       )}
+
+      <AnimatePresence>
+        {shareListTarget && onCreateShareList && (
+          <ShareListModal
+            section={section}
+            initialTitle={shareListTarget.title}
+            items={shareListTarget.items}
+            onCreateShareList={onCreateShareList}
+            onClose={() => setShareListTarget(null)}
+            onToast={onToast}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {playlistEditorTarget && (
+          <PlaylistEditorModal
+            section={section}
+            items={items}
+            initialPlaylist={playlistEditorTarget.id ? playlistEditorTarget : null}
+            onSave={handleSavePlaylist}
+            onClose={() => setPlaylistEditorTarget(null)}
+          />
+        )}
+      </AnimatePresence>
     </motion.section>
   )
 }

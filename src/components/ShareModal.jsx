@@ -6,7 +6,6 @@ import {
   Download,
   Image as ImageIcon,
   Link2,
-  Loader2,
   Mail,
   MessageCircle,
   MessageSquare,
@@ -25,6 +24,7 @@ import {
   triggerNativeShare,
 } from '../utils/shareLink'
 import { CinemaImage } from './CinemaImage'
+import { DeepCutLoader } from './DeepCutLoader'
 
 const EASE = [0.22, 1, 0.36, 1]
 
@@ -308,7 +308,7 @@ export function ShareModal({ item, onClose, onToast }) {
               className="inline-flex items-center justify-center gap-1.5 border border-[#242424] bg-[#000000] px-3 py-2.5 text-xs font-semibold text-white transition-colors hover:border-[#FF2A2A] disabled:opacity-50"
             >
               {cardBusy === 'copy-image' ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <DeepCutLoader size={14} />
               ) : copiedMode === 'card' ? (
                 <Check className="h-3.5 w-3.5 text-emerald-400" />
               ) : (
@@ -326,7 +326,7 @@ export function ShareModal({ item, onClose, onToast }) {
               className="inline-flex flex-1 items-center justify-center gap-1.5 border border-[#242424] bg-[#000000] px-3 py-2 text-xs font-semibold text-[#CCCCCC] transition-colors hover:border-[#FF2A2A] hover:text-white disabled:opacity-50"
             >
               {cardBusy === 'download' ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <DeepCutLoader size={14} />
               ) : (
                 <Download className="h-3.5 w-3.5" />
               )}
@@ -428,7 +428,7 @@ export function ShareModal({ item, onClose, onToast }) {
               className="flex w-full items-center justify-center gap-2 border border-[#1A1A1A] bg-[#000000] px-3 py-2 text-xs font-medium text-[#888888] transition-colors hover:border-[#2A2A2A] hover:text-white disabled:opacity-50"
             >
               {cardBusy === 'native' ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <DeepCutLoader size={14} />
               ) : (
                 <Share2 className="h-3.5 w-3.5" />
               )}

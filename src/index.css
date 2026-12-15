@@ -59,3 +59,102 @@
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+@keyframes deepcut-split-top {
+  0%,
+  28% {
+    transform: translate(0, 0);
+    animation-timing-function: cubic-bezier(0.76, 0, 0.24, 1);
+  }
+  48%,
+  72% {
+    transform: translate(-1.5px, -3.5px);
+    animation-timing-function: cubic-bezier(0.76, 0, 0.24, 1);
+  }
+  92%,
+  100% {
+    transform: translate(0, 0);
+  }
+}
+
+@keyframes deepcut-split-bottom {
+  0%,
+  28% {
+    transform: translate(0, 0);
+    animation-timing-function: cubic-bezier(0.76, 0, 0.24, 1);
+  }
+  48%,
+  72% {
+    transform: translate(1.5px, 3.5px);
+    animation-timing-function: cubic-bezier(0.76, 0, 0.24, 1);
+  }
+  92%,
+  100% {
+    transform: translate(0, 0);
+  }
+}
+
+@keyframes deepcut-razor-slice {
+  0%,
+  14.9% {
+    stroke-dashoffset: 100;
+    opacity: 0;
+  }
+  15% {
+    stroke-dashoffset: 100;
+    opacity: 1;
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  28% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  30%,
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+
+@keyframes deepcut-reduced-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.deepcut-loader-top {
+  animation: deepcut-split-top 1.4s linear infinite;
+  will-change: transform;
+}
+
+.deepcut-loader-bottom {
+  animation: deepcut-split-bottom 1.4s linear infinite;
+  will-change: transform;
+}
+
+.deepcut-loader-slice {
+  animation: deepcut-razor-slice 1.4s linear infinite;
+  will-change: stroke-dashoffset, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .deepcut-loader-top {
+    animation: none;
+    transform: translate(-1.5px, -3.5px);
+  }
+  .deepcut-loader-bottom {
+    animation: none;
+    transform: translate(1.5px, 3.5px);
+  }
+  .deepcut-loader-slice {
+    animation: none;
+    opacity: 0;
+  }
+  .deepcut-loader-svg {
+    animation: deepcut-reduced-pulse 1.8s ease-in-out infinite;
+  }
+}

@@ -120,9 +120,12 @@ export function buildOrderedArtworkSources(
     )
   }
 
+  const isManual =
+    item?.source === 'manual' || String(item?.id || '').startsWith('manual:')
+
   for (const raw of urls) {
     if (!raw || typeof raw !== 'string') continue
-    if (isCrossMediaCorruptedUrl(raw, sectionOrMediaType)) continue
+    if (!isManual && isCrossMediaCorruptedUrl(raw, sectionOrMediaType)) continue
     if ((role === 'hero' || role === 'card') && isLikelyPortraitUrl(raw)) {
       deferredPortrait.push(raw)
     } else {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { ArrowRight, Loader2, SearchX } from 'lucide-react'
+import { ArrowRight, SearchX } from 'lucide-react'
 import { AddTitleModal } from './components/AddTitleModal'
 import { ArchiveCard } from './components/ArchiveCard'
 import { ArchiveSpaceView } from './components/ArchiveSpaceView'
@@ -8,6 +8,7 @@ import { AuthScreen } from './components/AuthScreen'
 import { BucketListSection } from './components/BucketListSection'
 import { CarouselRow } from './components/CarouselRow'
 import { CategoriesView } from './components/CategoriesView'
+import { DeepCutLoader } from './components/DeepCutLoader'
 import { DetailModal } from './components/DetailModal'
 import { EmptyState } from './components/EmptyState'
 import { HeroBillboard } from './components/HeroBillboard'
@@ -17,15 +18,20 @@ import { OnboardingWalkthrough } from './components/OnboardingWalkthrough'
 import { RapidBackfillModal } from './components/RapidBackfillModal'
 import { SettingsModal } from './components/SettingsModal'
 import { ShareModal } from './components/ShareModal'
+import { SharedListView } from './components/SharedListView'
 import { SharedRecommendationModal } from './components/SharedRecommendationModal'
 import { TouchActionSheet } from './components/TouchActionSheet'
 import {
   clearVault,
+  createSharedList,
+  createUserPlaylist,
   DEFAULT_LANDING_SHELVES,
+  deleteUserPlaylist,
   deleteVaultItem,
   exportFullBackupPayload,
   fetchInitialUserVaults,
   fetchRemainingUserVaults,
+  fetchUserPlaylists,
   fetchUserSettings,
   hasCompletedOnboarding,
   hasSeenRapidBackfillKickstart,
@@ -36,6 +42,7 @@ import {
   pinVaultHero,
   readLegacyLocalBackup,
   saveUserSettings,
+  updateUserPlaylist,
   upsertVaultBatch,
   upsertVaultItem,
 } from './services/archiveRepository'
@@ -108,6 +115,11 @@ function readInitialSharedItem() {
   }
 }
 
+function readSharedListSlugFromUrl() {
+  if (typeof window === 'undefined') return ''
+  return new URLSearchParams(window.location.search).get('list')?.trim() || ''
+}
+
 function applyUpsertToList(current, item, defaultMediaType, enforceSingleHero = true) {
   const normalized = normalizeItem(item, defaultMediaType)
   const idx = current.findIndex((entry) => entry.id === normalized.id)
@@ -142,6 +154,7 @@ export function App() {
   const [gamesArchive, setGamesArchive] = useState([])
   const [bucketList, setBucketList] = useState([])
   const [gamesBucketList, setGamesBucketList] = useState([])
+  const [playlists, setPlaylists] = useState([])
   const [settings, setSettings] = useState(EMPTY_SETTINGS)
 
   const [activeTab, setActiveTab] = useState('all')
@@ -158,6 +171,7 @@ export function App() {
   const [isRapidBackfillKickstart, setIsRapidBackfillKickstart] = useState(false)
   const [onboardingOpen, setOnboardingOpen] = useState(false)
   const [sharedItem, setSharedItem] = useState(() => readInitialSharedItem())
+  const [sharedListSlug, setSharedListSlug] = useState(() => readSharedListSlugFromUrl())
   const [sharedSaved, setSharedSaved] = useState(false)
   const [hideSharedForAuth, setHideSharedForAuth] = useState(false)
   const [shareSheetItem, setShareSheetItem] = useState(null)
@@ -203,6 +217,7 @@ export function App() {
     setGamesArchive([])
     setBucketList([])
     setGamesBucketList([])
+    setPlaylists([])
     setSettings(EMPTY_SETTINGS)
     setActiveTab('all')
     setCategoriesInitialFocus(null)
@@ -268,14 +283,19 @@ export function App() {
 
     let cancelled = false
 
-    Promise.all([fetchInitialUserVaults(userId), fetchUserSettings(userId)])
-      .then(([vaults, remoteSettings]) => {
+    Promise.all([
+      fetchInitialUserVaults(userId),
+      fetchUserSettings(userId),
+      fetchUserPlaylists(userId).catch(() => []),
+    ])
+      .then(([vaults, remoteSettings, remotePlaylists]) => {
         if (cancelled) return
         attemptedEnrichRef.current.clear()
         setArchive(vaults.archive)
         setGamesArchive(vaults.gamesArchive)
         setBucketList(vaults.bucketList)
         setGamesBucketList(vaults.gamesBucketList)
+        setPlaylists(Array.isArray(remotePlaylists) ? remotePlaylists : [])
         setSettings(remoteSettings)
         setHydratedUserId(userId)
 
@@ -351,6 +371,7 @@ export function App() {
     const onPopState = () => {
       setSection(getInitialSection())
       setSharedItem(readShareItemFromUrl())
+      setSharedListSlug(readSharedListSlugFromUrl())
       setActiveTab('all')
       setSearchQuery('')
       setHeroOverrideId(null)
@@ -362,11 +383,11 @@ export function App() {
   }, [])
 
   useEffect(() => {
-    if (!userId) return
+    if (!userId || sharedListSlug) return
     document.title = isGames
       ? 'DeepCut Games — Personal Game Archive'
       : 'DeepCut — Personal Cinema & TV Archive'
-  }, [isGames, userId])
+  }, [isGames, userId, sharedListSlug])
 
   const handleSectionChange = useCallback(
     (nextSection) => {
@@ -394,6 +415,7 @@ export function App() {
     const restMissing = []
     for (const item of activeItems) {
       if (attemptedEnrichRef.current.has(item.id)) continue
+      if (item.source === 'manual' || String(item.id || '').startsWith('manual:')) continue
       const hasCorruptedArt = [item.posterUrl, item.backdropCardUrl, item.backdropHeroUrl].some(
         (url) => isCrossMediaCorruptedUrl(url, isGames ? 'games' : 'cinema')
       )
@@ -447,6 +469,7 @@ export function App() {
         const defaultMediaType = targetSection === 'games' ? 'game' : 'movie'
 
         for (const entry of activeItems) {
+          if (entry.source === 'manual' || String(entry.id || '').startsWith('manual:')) continue
           const match = updatesById.get(entry.id)
           if (
             match &&
@@ -641,12 +664,59 @@ export function App() {
     setDetailState({ id: item.id, editMode, section: targetSection })
   }, [])
 
-  const detailSection = detailState?.section || section
-  const activeDetailItem = useMemo(() => {
-    if (!detailState) return null
-    const pool = detailSection === 'games' ? gamesArchive : archive
-    return pool.find((item) => item.id === detailState.id) || null
-  }, [archive, gamesArchive, detailSection, detailState])
+  const resolveVaultEntry = useCallback(
+    (id) => {
+      if (!id) return null
+      const archiveMatch = archive.find((entry) => entry.id === id)
+      if (archiveMatch) {
+        return {
+          item: archiveMatch,
+          targetSection: 'cinema',
+          listType: 'archive',
+          setter: setArchive,
+          defaultMediaType: 'movie',
+        }
+      }
+      const gamesMatch = gamesArchive.find((entry) => entry.id === id)
+      if (gamesMatch) {
+        return {
+          item: gamesMatch,
+          targetSection: 'games',
+          listType: 'archive',
+          setter: setGamesArchive,
+          defaultMediaType: 'game',
+        }
+      }
+      const bucketMatch = bucketList.find((entry) => entry.id === id)
+      if (bucketMatch) {
+        return {
+          item: bucketMatch,
+          targetSection: 'cinema',
+          listType: 'bucket_list',
+          setter: setBucketList,
+          defaultMediaType: 'movie',
+        }
+      }
+      const gamesBucketMatch = gamesBucketList.find((entry) => entry.id === id)
+      if (gamesBucketMatch) {
+        return {
+          item: gamesBucketMatch,
+          targetSection: 'games',
+          listType: 'bucket_list',
+          setter: setGamesBucketList,
+          defaultMediaType: 'game',
+        }
+      }
+      return null
+    },
+    [archive, gamesArchive, bucketList, gamesBucketList]
+  )
+
+  const activeDetailMeta = useMemo(() => {
+    if (!detailState?.id) return null
+    return resolveVaultEntry(detailState.id)
+  }, [detailState, resolveVaultEntry])
+  const activeDetailItem = activeDetailMeta?.item || null
 
   const activeTouchSheetItem = useMemo(() => {
     if (!touchSheetItemId) return null
@@ -668,22 +738,29 @@ export function App() {
 
   const handleUpdateTitle = (id, patch) => {
     if (!userId) return
-    const inGames = gamesArchive.some((entry) => entry.id === id)
-    const targetSection = inGames ? 'games' : archive.some((entry) => entry.id === id) ? 'cinema' : section
-    const defaultMediaType = targetSection === 'games' ? 'game' : 'movie'
-    const sourceList = targetSection === 'games' ? gamesArchive : archive
-    const setter = targetSection === 'games' ? setGamesArchive : setArchive
-    const target = sourceList.find((entry) => entry.id === id)
-    if (!target) return
-    const updated = normalizeItem({ ...target, ...patch }, defaultMediaType)
-    setter((prev) => applyUpsertToList(prev, updated, defaultMediaType, true))
-    if (Object.keys(patch).length === 1 && 'isComfort' in patch) {
+    const resolved = resolveVaultEntry(id)
+    if (!resolved) return
+    const { item: target, targetSection, listType, setter, defaultMediaType } = resolved
+    const updated = normalizeItem(
+      {
+        ...target,
+        ...patch,
+        isPinnedHero: listType === 'archive' ? (patch.isPinnedHero ?? target.isPinnedHero) : false,
+      },
+      defaultMediaType
+    )
+    setter((prev) => applyUpsertToList(prev, updated, defaultMediaType, listType === 'archive'))
+
+    const patchKeys = Object.keys(patch)
+    if (patchKeys.length === 1 && 'memoryNote' in patch) {
+      showToast(updated.memoryNote ? 'Note saved.' : 'Note cleared.')
+    } else if (patchKeys.length === 1 && 'isComfort' in patch) {
       showToast(
         updated.isComfort
           ? `Added "${updated.title}" to ${targetSection === 'games' ? 'Comfort & Replayables' : 'Comfort Space'}.`
           : `Removed "${updated.title}" from ${targetSection === 'games' ? 'Comfort & Replayables' : 'Comfort Space'}.`
       )
-    } else if (Object.keys(patch).length === 1 && 'isFavorite' in patch) {
+    } else if (patchKeys.length === 1 && 'isFavorite' in patch) {
       showToast(
         updated.isFavorite
           ? `Featured "${updated.title}" in Hall of Fame.`
@@ -693,30 +770,167 @@ export function App() {
       showToast('Entry updated.')
     }
 
-    upsertVaultItem(targetSection, 'archive', userId, updated).catch(() => {
+    upsertVaultItem(targetSection, listType, userId, updated).catch(() => {
       showToast('Could not sync entry update.')
     })
   }
 
   const handleRemoveTitle = (id) => {
     if (!userId) return
-    const inGames = gamesArchive.some((entry) => entry.id === id)
-    const targetSection = inGames ? 'games' : archive.some((entry) => entry.id === id) ? 'cinema' : section
-    const sourceList = targetSection === 'games' ? gamesArchive : archive
-    const setter = targetSection === 'games' ? setGamesArchive : setArchive
-    const target = sourceList.find((item) => item.id === id)
+    const resolved = resolveVaultEntry(id)
+    if (!resolved) return
+    const { item: target, targetSection, listType, setter } = resolved
     setter((prev) => prev.filter((entry) => entry.id !== id))
     setDetailState(null)
     if (heroOverrideId === id) setHeroOverrideId(null)
-    if (target) showToast(`Removed "${target.title}".`)
+    if (target) {
+      showToast(
+        listType === 'bucket_list'
+          ? `Removed "${target.title}" from Bucket List.`
+          : `Deleted "${target.title}".`
+      )
+    }
 
-    deleteVaultItem(targetSection, 'archive', userId, id).catch(() => {
+    deleteVaultItem(targetSection, listType, userId, id).catch(() => {
       showToast('Could not delete entry from cloud.')
+    })
+
+    if (listType === 'archive') {
+      const affected = playlists.filter(
+        (pl) => pl.section === targetSection && pl.itemIds.includes(id)
+      )
+      if (affected.length > 0) {
+        setPlaylists((prev) =>
+          prev.map((pl) =>
+            pl.section === targetSection && pl.itemIds.includes(id)
+              ? { ...pl, itemIds: pl.itemIds.filter((entryId) => entryId !== id) }
+              : pl
+          )
+        )
+        affected.forEach((pl) => {
+          updateUserPlaylist(userId, pl.id, {
+            itemIds: pl.itemIds.filter((entryId) => entryId !== id),
+          }).catch(() => {})
+        })
+      }
+    }
+  }
+
+  const handleCreatePlaylist = async ({ section: targetSec, name, itemIds }) => {
+    if (!userId) throw new Error('Sign in required.')
+    const created = await createUserPlaylist(userId, {
+      section: targetSec || section,
+      name,
+      itemIds,
+    })
+    setPlaylists((prev) => [created, ...prev])
+    showToast(`Created playlist "${created.name}".`)
+    return created
+  }
+
+  const handleUpdatePlaylist = async (playlistId, { name, itemIds }) => {
+    if (!userId) throw new Error('Sign in required.')
+    const updated = await updateUserPlaylist(userId, playlistId, { name, itemIds })
+    setPlaylists((prev) => prev.map((pl) => (pl.id === updated.id ? updated : pl)))
+    showToast(`Updated playlist "${updated.name}".`)
+    return updated
+  }
+
+  const handleDeletePlaylist = async (playlistId) => {
+    if (!userId) throw new Error('Sign in required.')
+    const target = playlists.find((pl) => pl.id === playlistId)
+    await deleteUserPlaylist(userId, playlistId)
+    setPlaylists((prev) => prev.filter((pl) => pl.id !== playlistId))
+    if (target) showToast(`Deleted playlist "${target.name}".`)
+  }
+
+  const handleTogglePlaylistItem = async (playlistId, itemId) => {
+    if (!userId) return
+    const target = playlists.find((pl) => pl.id === playlistId)
+    if (!target) return
+    const exists = target.itemIds.includes(itemId)
+    const nextItemIds = exists
+      ? target.itemIds.filter((entryId) => entryId !== itemId)
+      : [...target.itemIds, itemId]
+    setPlaylists((prev) =>
+      prev.map((pl) => (pl.id === playlistId ? { ...pl, itemIds: nextItemIds } : pl))
+    )
+    try {
+      const updated = await updateUserPlaylist(userId, playlistId, { itemIds: nextItemIds })
+      setPlaylists((prev) => prev.map((pl) => (pl.id === updated.id ? updated : pl)))
+      showToast(
+        exists ? `Removed from "${target.name}".` : `Added to "${target.name}".`
+      )
+    } catch {
+      setPlaylists((prev) => prev.map((pl) => (pl.id === playlistId ? target : pl)))
+      showToast('Could not update playlist.')
+    }
+  }
+
+  const handleCreateShareList = async ({ section: targetSec, title, items }) => {
+    if (!userId) throw new Error('Sign in required to create a shared link.')
+    return createSharedList(userId, {
+      section: targetSec || section,
+      title,
+      items,
     })
   }
 
+  const handleExitSharedList = useCallback(() => {
+    setSharedListSlug('')
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search)
+      if (params.has('list')) {
+        params.delete('list')
+        const nextSearch = params.toString()
+        window.history.pushState(
+          {},
+          '',
+          `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}`
+        )
+      }
+    }
+  }, [])
+
+  const handleSaveListItemToBucket = useCallback(
+    (rawItem, targetSec) => {
+      if (!userId) return
+      const safeSection = targetSec === 'games' ? 'games' : 'cinema'
+      const defaultMediaType = safeSection === 'games' ? 'game' : 'movie'
+      const setter = safeSection === 'games' ? setGamesBucketList : setBucketList
+      const entry = normalizeItem(
+        {
+          title: rawItem.title,
+          releaseYear: rawItem.releaseYear || '',
+          mediaType: rawItem.mediaType || defaultMediaType,
+          posterUrl: rawItem.posterUrl || null,
+          backdropCardUrl: rawItem.backdropCardUrl || rawItem.posterUrl || null,
+          backdropHeroUrl: rawItem.backdropCardUrl || rawItem.posterUrl || null,
+          ratingTier: rawItem.ratingTier || 'go_for_it',
+          externalId: rawItem.externalId || '',
+          source: rawItem.source || 'shared',
+          platforms: Array.isArray(rawItem.platforms) ? rawItem.platforms : [],
+          id: `shared-list-${defaultMediaType}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          isPinnedHero: false,
+          memoryNote: '',
+          dateWatched: '',
+          addedAt: Date.now(),
+        },
+        defaultMediaType
+      )
+
+      setter((prev) => applyUpsertToList(prev, entry, defaultMediaType, false))
+      showToast(`Added "${entry.title}" to your Bucket List.`)
+
+      upsertVaultItem(safeSection, 'bucket_list', userId, entry).catch(() => {
+        showToast('Could not sync Bucket List item.')
+      })
+    },
+    [userId, showToast]
+  )
+
   const handleRefreshMetadata = async (item) => {
-    if (!userId || !item) return
+    if (!userId || !item || item.source === 'manual') return
     const targetSection = item.mediaType === 'game' ? 'games' : 'cinema'
     const defaultMediaType = targetSection === 'games' ? 'game' : 'movie'
     const setter = targetSection === 'games' ? setGamesArchive : setArchive
@@ -1172,19 +1386,39 @@ export function App() {
     }, 650)
   }
 
-  if (authSession === undefined) {
+  if (sharedListSlug) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-[#000000] text-white">
-        <div className="flex flex-col items-center gap-3">
-          <img
-            src="/deepcut-logo.png"
-            alt="DeepCut"
-            className="h-7 w-auto object-contain opacity-90"
-          />
-          <Loader2 className="h-5 w-5 animate-spin text-[#FF2A2A]" />
-        </div>
-      </div>
+      <>
+        <SharedListView
+          key={sharedListSlug}
+          slug={sharedListSlug}
+          isAuthenticated={Boolean(user)}
+          archive={archive}
+          gamesArchive={gamesArchive}
+          bucketList={bucketList}
+          gamesBucketList={gamesBucketList}
+          onSaveToBucket={handleSaveListItemToBucket}
+          onExitList={handleExitSharedList}
+        />
+        <AnimatePresence>
+          {toast && (
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 10 }}
+              transition={{ duration: 0.22, ease: EASE }}
+              className="fixed right-4 bottom-20 z-50 border border-[#FF2A2A] bg-[#000000] px-4 py-2.5 text-xs font-medium text-white lg:right-5 lg:bottom-5 lg:text-sm"
+            >
+              {toast}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </>
     )
+  }
+
+  if (authSession === undefined) {
+    return <DeepCutLoader fullscreen size={56} label="DEEPCUT" />
   }
 
   if (!authSession) {
@@ -1207,18 +1441,7 @@ export function App() {
   }
 
   if (hydratedUserId !== userId) {
-    return (
-      <div className="flex min-h-dvh items-center justify-center bg-[#000000] text-white">
-        <div className="flex flex-col items-center gap-3">
-          <img
-            src="/deepcut-logo.png"
-            alt="DeepCut"
-            className="h-7 w-auto object-contain opacity-90"
-          />
-          <Loader2 className="h-5 w-5 animate-spin text-[#FF2A2A]" />
-        </div>
-      </div>
-    )
+    return <DeepCutLoader fullscreen size={56} label="LOADING VAULT" />
   }
 
   const isFiltering = searchQuery.trim().length > 0
@@ -1342,6 +1565,12 @@ export function App() {
                 )?.mode || 'favorites_or_perfect'
               }
               initialFocus={categoriesInitialFocus}
+              playlists={playlists}
+              onCreatePlaylist={handleCreatePlaylist}
+              onUpdatePlaylist={handleUpdatePlaylist}
+              onDeletePlaylist={handleDeletePlaylist}
+              onCreateShareList={handleCreateShareList}
+              onToast={showToast}
               onOpenDetails={(item) => handleOpenDetails(item, false)}
               onEditNote={(item) => handleOpenDetails(item, true)}
               onPinToHero={handlePinToHero}
@@ -1499,7 +1728,12 @@ export function App() {
           <DetailModal
             key={`${activeDetailItem.id}-${detailState?.editMode ? 'edit' : 'view'}`}
             item={activeDetailItem}
+            listType={activeDetailMeta?.listType || 'archive'}
             initialEditMode={detailState?.editMode}
+            playlists={playlists.filter(
+              (pl) => pl.section === (activeDetailMeta?.targetSection || section)
+            )}
+            onTogglePlaylistItem={handleTogglePlaylistItem}
             onClose={() => setDetailState(null)}
             onUpdate={handleUpdateTitle}
             onRemove={handleRemoveTitle}
@@ -1523,6 +1757,7 @@ export function App() {
       <AnimatePresence>
         {addState && (
           <AddTitleModal
+            key={`${section}-${addState.bucket ? 'bucket' : 'archive'}`}
             section={section}
             initialBucketMode={addState.bucket}
             settings={settings}

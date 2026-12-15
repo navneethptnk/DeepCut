@@ -9,7 +9,7 @@ import {
   Eye,
   EyeOff,
   Globe,
-  Loader2,
+  Link2,
   LogOut,
   RotateCcw,
   Trash2,
@@ -19,10 +19,14 @@ import {
   Zap,
 } from 'lucide-react'
 import {
+  deleteSharedList,
+  fetchOwnSharedLists,
   normalizeLandingShelves,
   readLegacyLocalBackup,
 } from '../services/archiveRepository'
 import { LANGUAGE_OPTIONS, normalizeLanguageCode } from '../utils/languages'
+import { copyShareText } from '../utils/shareLink'
+import { DeepCutLoader } from './DeepCutLoader'
 
 const EASE = [0.22, 1, 0.36, 1]
 
@@ -60,6 +64,9 @@ export function SettingsModal({
   const [confirmClear, setConfirmClear] = useState(false)
   const [busyAction, setBusyAction] = useState('')
   const [editingLanguages, setEditingLanguages] = useState(false)
+  const [sharedLists, setSharedLists] = useState([])
+  const [loadingSharedLists, setLoadingSharedLists] = useState(false)
+  const [confirmRevokeId, setConfirmRevokeId] = useState(null)
   const fileInputRef = useRef(null)
 
   const rawPreferredLanguages = settings?.preferredLanguages
@@ -103,6 +110,21 @@ export function SettingsModal({
       document.body.style.overflow = ''
     }
   }, [onClose])
+
+  const handleSelectTab = (nextTab) => {
+    setTab(nextTab)
+    if (nextTab === 'backup' && user?.id) {
+      setLoadingSharedLists(true)
+      fetchOwnSharedLists(user.id)
+        .then((rows) => {
+          setSharedLists(rows)
+        })
+        .catch(() => {})
+        .finally(() => {
+          setLoadingSharedLists(false)
+        })
+    }
+  }
 
   const notify = (text, tone = 'success') => {
     setStatusMessage({ text, tone })
@@ -283,7 +305,7 @@ export function SettingsModal({
             <button
               key={item.id}
               type="button"
-              onClick={() => setTab(item.id)}
+              onClick={() => handleSelectTab(item.id)}
               className={`shrink-0 border-b-2 px-3 py-2.5 text-xs font-semibold ${
                 tab === item.id
                   ? 'border-[#FF2A2A] text-white'
@@ -352,7 +374,7 @@ export function SettingsModal({
                     className="mt-3 inline-flex items-center gap-2 border border-[#FF2A2A] bg-[#000000] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#FF2A2A] disabled:opacity-50"
                   >
                     {busyAction === 'legacy' ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <DeepCutLoader size={14} />
                     ) : (
                       <CloudUpload className="h-3.5 w-3.5 text-[#FF2A2A]" />
                     )}
@@ -386,7 +408,7 @@ export function SettingsModal({
                   className="inline-flex items-center gap-1.5 border border-[#2A2A2A] bg-[#000000] px-4 py-2 text-xs font-semibold text-rose-400 transition-colors hover:border-rose-500 hover:text-rose-300 disabled:opacity-50"
                 >
                   {busyAction === 'signout' ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <DeepCutLoader size={14} />
                   ) : (
                     <LogOut className="h-3.5 w-3.5" />
                   )}
@@ -395,7 +417,7 @@ export function SettingsModal({
               </div>
 
               <div className="flex items-center justify-between pt-1 font-mono text-[11px] text-[#555555]">
-                <span>DeepCut v1.0</span>
+                <span>DeepCut Beta v1.0.1</span>
                 <span>Synced via Supabase RLS</span>
               </div>
             </div>
@@ -629,7 +651,7 @@ export function SettingsModal({
                   className="inline-flex items-center gap-1.5 border border-[#FF2A2A] bg-[#E50914] px-4 py-2 text-xs font-bold text-white hover:bg-[#FF2A2A] disabled:opacity-50"
                 >
                   {busyAction === 'keys' ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <DeepCutLoader size={14} />
                   ) : (
                     <Check className="h-3.5 w-3.5" />
                   )}
@@ -738,7 +760,7 @@ export function SettingsModal({
                   className="flex items-center justify-center gap-2 border border-[#2A2A2A] bg-[#000000] px-4 py-3 text-xs font-semibold text-white hover:border-[#FF2A2A] disabled:opacity-50"
                 >
                   {busyAction === 'import' ? (
-                    <Loader2 className="h-4 w-4 animate-spin text-sky-400" />
+                    <DeepCutLoader size={16} />
                   ) : (
                     <Upload className="h-4 w-4 text-sky-400" />
                   )}
@@ -761,12 +783,112 @@ export function SettingsModal({
                   className="flex w-full items-center justify-center gap-2 border border-[#242424] bg-[#000000] px-4 py-2.5 text-xs font-semibold text-[#E5E5E5] transition-colors hover:border-[#FF2A2A] hover:text-white disabled:opacity-50"
                 >
                   {busyAction === 'legacy' ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <DeepCutLoader size={14} />
                   ) : (
                     <CloudUpload className="h-3.5 w-3.5 text-[#FF2A2A]" />
                   )}
                   <span>Import Local Browser Data to Cloud ({legacyItemCount})</span>
                 </button>
+              )}
+
+              {(loadingSharedLists || sharedLists.length > 0) && (
+                <div className="border border-[#1A1A1A] bg-[#000000] p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Link2 className="h-3.5 w-3.5 text-[#FF2A2A]" />
+                      <p className="text-xs font-bold text-white">
+                        Shared List Links ({sharedLists.length})
+                      </p>
+                    </div>
+                    {loadingSharedLists && <DeepCutLoader size={14} />}
+                  </div>
+
+                  {sharedLists.length > 0 && (
+                    <div className="mt-3 max-h-44 space-y-1.5 overflow-y-auto">
+                      {sharedLists.map((entry) => {
+                        const shareUrl = `${window.location.origin}/?list=${entry.slug}`
+                        return (
+                          <div
+                            key={entry.id}
+                            className="flex items-center justify-between gap-2 border border-[#141414] bg-[#000000] px-3 py-2"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-xs font-semibold text-white">
+                                {entry.title}
+                              </p>
+                              <p className="truncate font-mono text-[10px] text-[#777777]">
+                                {entry.section.toUpperCase()} · {entry.itemCount} titles · ?list=
+                                {entry.slug}
+                              </p>
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await copyShareText(shareUrl)
+                                    notify('Copied share list link.')
+                                  } catch {
+                                    notify('Could not copy link.', 'error')
+                                  }
+                                }}
+                                className="border border-[#242424] px-2 py-1 text-[10px] font-semibold text-[#CCCCCC] hover:border-[#FF2A2A] hover:text-white"
+                              >
+                                Copy
+                              </button>
+
+                              {confirmRevokeId !== entry.id ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmRevokeId(entry.id)}
+                                  className="border border-[#242424] px-2 py-1 text-[10px] font-semibold text-rose-400 hover:border-rose-500"
+                                >
+                                  Revoke
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={busyAction === `revoke-${entry.id}`}
+                                    onClick={async () => {
+                                      setBusyAction(`revoke-${entry.id}`)
+                                      try {
+                                        await deleteSharedList(user.id, entry.id)
+                                        setSharedLists((prev) =>
+                                          prev.filter((row) => row.id !== entry.id)
+                                        )
+                                        setConfirmRevokeId(null)
+                                        notify('Shared link revoked.')
+                                      } catch (err) {
+                                        notify(
+                                          err?.message || 'Could not revoke shared link.',
+                                          'error'
+                                        )
+                                      } finally {
+                                        setBusyAction('')
+                                      }
+                                    }}
+                                    className="border border-rose-500 bg-rose-600 px-2 py-1 text-[10px] font-bold text-white"
+                                  >
+                                    Confirm
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmRevokeId(null)}
+                                    className="px-1.5 py-1 text-[10px] text-[#888888] hover:text-white"
+                                  >
+                                    Cancel
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
               )}
 
               {activeCount > 0 && (

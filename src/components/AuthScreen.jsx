@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlertCircle, CheckCircle2, Loader2, Lock, Mail } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Lock, Mail } from 'lucide-react'
 import { isSupabaseConfigured, supabase } from '../services/supabaseClient'
+import { DeepCutLoader } from './DeepCutLoader'
 
 const EASE = [0.22, 1, 0.36, 1]
 
@@ -221,7 +222,7 @@ export function AuthScreen() {
           className="mt-6 flex w-full items-center justify-center gap-2.5 border border-white bg-white px-4 py-3 text-sm font-bold text-black transition-colors duration-150 hover:border-[#FF2A2A] hover:bg-[#FF2A2A] hover:text-white disabled:opacity-50"
         >
           {googleLoading ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
+            <DeepCutLoader size={16} />
           ) : (
             <GoogleIcon />
           )}
@@ -317,7 +318,7 @@ export function AuthScreen() {
               disabled={!isSupabaseConfigured || submitting || googleLoading}
               className="flex w-full items-center justify-center gap-2 border border-[#FF2A2A] bg-[#E50914] px-4 py-2.5 text-sm font-bold text-white transition-colors duration-150 hover:bg-[#FF2A2A] disabled:opacity-50"
             >
-              {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+              {submitting && <DeepCutLoader size={16} />}
               <span>{mode === 'signup' ? 'Create Account' : 'Sign In'}</span>
             </button>
           </motion.form>

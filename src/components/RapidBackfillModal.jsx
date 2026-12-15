@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Check, Globe, Loader2, Plus, RotateCcw, Sparkles, X } from 'lucide-react'
+import { Check, Globe, Plus, RotateCcw, Sparkles, X } from 'lucide-react'
 import {
   buildExclusionIndex,
   createTasteSession,
@@ -16,6 +16,7 @@ import { LANGUAGE_OPTIONS, normalizeLanguageCode } from '../utils/languages'
 import { buildOrderedArtworkSources } from '../utils/mediaAspect'
 import { RATING_TIERS } from '../utils/ratings'
 import { CinemaImage } from './CinemaImage'
+import { DeepCutLoader } from './DeepCutLoader'
 
 const EASE = [0.22, 1, 0.36, 1]
 
@@ -615,7 +616,7 @@ export function RapidBackfillModal({
                   className="inline-flex items-center gap-2 border border-[#FF2A2A] bg-[#E50914] px-5 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#FF2A2A] disabled:opacity-50"
                 >
                   {savingLanguages ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <DeepCutLoader size={14} />
                   ) : (
                     <Sparkles className="h-3.5 w-3.5" />
                   )}
@@ -630,6 +631,9 @@ export function RapidBackfillModal({
           </div>
         ) : loadingInitial ? (
           <div className="mx-auto max-w-[1680px] px-4 pt-6 sm:px-8 lg:px-12">
+            <div className="mb-5 flex justify-center py-2">
+              <DeepCutLoader size={28} />
+            </div>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
               {Array.from({ length: 12 }).map((_, idx) => (
                 <div key={idx} className="border border-[#1A1A1A] bg-[#050505]">
@@ -780,7 +784,7 @@ export function RapidBackfillModal({
             <div ref={sentinelRef} className="mt-6 flex flex-col items-center justify-center py-4">
               {loadingMore ? (
                 <div className="inline-flex items-center gap-2 border border-[#1A1A1A] px-4 py-2 text-xs text-[#888888]">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#FF2A2A]" />
+                  <DeepCutLoader size={16} />
                   <span>Loading more recommendations…</span>
                 </div>
               ) : hasMore ? (

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react'
+import { ArrowRight, ChevronLeft, ChevronRight, Share2 } from 'lucide-react'
 import { ArchiveCard } from './ArchiveCard'
 
 export function CarouselRow({
@@ -7,6 +7,7 @@ export function CarouselRow({
   items,
   maxItems = null,
   onViewMore,
+  onShareRow = null,
   alwaysShowViewMore = false,
   emptyMessage = '',
   onOpenDetails,
@@ -96,7 +97,19 @@ export function CarouselRow({
           <span className="shrink-0 text-xs font-medium text-[#666666]">{items.length}</span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-3">
+        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+          {onShareRow && (
+            <button
+              type="button"
+              onClick={onShareRow}
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap border border-[#242424] bg-[#000000] px-2.5 py-1 text-[11px] font-semibold text-[#CCCCCC] transition-colors hover:border-[#FF2A2A] hover:text-white"
+              aria-label={`Share ${title}`}
+            >
+              <Share2 className="h-3 w-3 shrink-0 text-[#FF2A2A]" />
+              <span>Share</span>
+            </button>
+          )}
+
           {showViewMore && (
             <button
               type="button"
