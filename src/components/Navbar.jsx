@@ -182,6 +182,14 @@ export function Navbar({
                       type="text"
                       value={searchQuery}
                       onChange={(e) => onSearchChange(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.preventDefault()
+                          onSearchChange('')
+                          setSearchOpen(false)
+                          e.currentTarget.blur()
+                        }
+                      }}
                       onBlur={() => {
                         if (!searchQuery) setSearchOpen(false)
                       }}

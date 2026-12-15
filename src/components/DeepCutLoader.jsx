@@ -4,39 +4,55 @@ export function DeepCutLoader({
   label = '',
   className = '',
 }) {
-  const svg = (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 100 100"
-      fill="none"
+  const mark = (
+    <div
       aria-hidden="true"
-      shapeRendering="geometricPrecision"
-      className="deepcut-loader-svg block shrink-0"
+      style={{ width: size, height: size }}
+      className="deepcut-loader-stage relative block shrink-0 overflow-visible"
     >
-      <polygon
-        className="deepcut-loader-top"
-        fill="currentColor"
-        points="10,10 90,10 90,44 82,46 82,18 18,18 18,62 10,64"
-      />
-      <polygon
-        className="deepcut-loader-bottom"
-        fill="currentColor"
-        points="10,64 18,62 18,82 82,82 82,46 90,44 90,90 10,90"
-      />
-      <line
-        className="deepcut-loader-slice"
-        x1="4"
-        y1="65.5"
-        x2="96"
-        y2="42.5"
-        stroke="#FF2A2A"
-        strokeWidth="2"
-        strokeLinecap="butt"
-        pathLength="100"
-        strokeDasharray="100"
-      />
-    </svg>
+      <div className="deepcut-loader-top pointer-events-none absolute inset-0">
+        <svg
+          viewBox="0 0 100 100"
+          fill="none"
+          shapeRendering="geometricPrecision"
+          className="block h-full w-full"
+        >
+          <polygon
+            fill="currentColor"
+            points="10,10 90,10 90,44 82,46 82,18 18,18 18,62 10,64"
+          />
+        </svg>
+      </div>
+
+      <div className="deepcut-loader-bottom pointer-events-none absolute inset-0">
+        <svg
+          viewBox="0 0 100 100"
+          fill="none"
+          shapeRendering="geometricPrecision"
+          className="block h-full w-full"
+        >
+          <polygon
+            fill="currentColor"
+            points="10,64 18,62 18,82 82,82 82,46 90,44 90,90 10,90"
+          />
+        </svg>
+      </div>
+
+      <svg
+        viewBox="0 0 100 100"
+        fill="none"
+        shapeRendering="geometricPrecision"
+        className="pointer-events-none absolute inset-0 block h-full w-full overflow-visible"
+      >
+        <path
+          className="deepcut-loader-slice"
+          d="M4 65.5 L96 42.5"
+          stroke="#FF2A2A"
+          strokeWidth="2.5"
+          strokeLinecap="butt"
+        />
+      </svg>
+    </div>
   )
 
   if (fullscreen) {
@@ -44,9 +60,9 @@ export function DeepCutLoader({
       <div
         role="status"
         aria-label={label || 'Loading'}
-        className={`fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#000000] px-4 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-white ${className}`}
+        className={`fixed inset-0 z-50 flex h-dvh w-full flex-col items-center justify-center overflow-hidden bg-[#000000] px-4 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-white ${className}`}
       >
-        {svg}
+        {mark}
         {label && (
           <span className="mt-5 font-brand text-[10px] tracking-[0.28em] text-[#666666] uppercase">
             {label}
@@ -63,7 +79,7 @@ export function DeepCutLoader({
         aria-label={label}
         className={`inline-flex flex-col items-center justify-center text-white ${className}`}
       >
-        {svg}
+        {mark}
         <span className="mt-4 font-brand text-[10px] tracking-[0.28em] text-[#666666] uppercase">
           {label}
         </span>
@@ -77,7 +93,7 @@ export function DeepCutLoader({
       aria-label="Loading"
       className={`inline-flex shrink-0 items-center justify-center ${className}`}
     >
-      {svg}
+      {mark}
     </span>
   )
 }

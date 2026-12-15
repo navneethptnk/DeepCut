@@ -16,7 +16,10 @@
     scroll-behavior: smooth;
     scrollbar-width: none;
     -ms-overflow-style: none;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
     touch-action: manipulation;
+    overscroll-behavior-x: none;
     overscroll-behavior-y: contain;
   }
 
@@ -34,6 +37,7 @@
     -ms-overflow-style: none;
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
+    overscroll-behavior-x: none;
     overscroll-behavior-y: contain;
   }
 }
@@ -63,45 +67,45 @@
 @keyframes deepcut-split-top {
   0%,
   28% {
-    transform: translate(0, 0);
+    transform: translate3d(0, 0, 0);
     animation-timing-function: cubic-bezier(0.76, 0, 0.24, 1);
   }
   48%,
   72% {
-    transform: translate(-1.5px, -3.5px);
+    transform: translate3d(-1.5%, -3.5%, 0);
     animation-timing-function: cubic-bezier(0.76, 0, 0.24, 1);
   }
   92%,
   100% {
-    transform: translate(0, 0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 @keyframes deepcut-split-bottom {
   0%,
   28% {
-    transform: translate(0, 0);
+    transform: translate3d(0, 0, 0);
     animation-timing-function: cubic-bezier(0.76, 0, 0.24, 1);
   }
   48%,
   72% {
-    transform: translate(1.5px, 3.5px);
+    transform: translate3d(1.5%, 3.5%, 0);
     animation-timing-function: cubic-bezier(0.76, 0, 0.24, 1);
   }
   92%,
   100% {
-    transform: translate(0, 0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 @keyframes deepcut-razor-slice {
   0%,
   14.9% {
-    stroke-dashoffset: 100;
+    stroke-dashoffset: 95;
     opacity: 0;
   }
   15% {
-    stroke-dashoffset: 100;
+    stroke-dashoffset: 95;
     opacity: 1;
     animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
   }
@@ -137,24 +141,24 @@
 }
 
 .deepcut-loader-slice {
+  stroke-dasharray: 95;
   animation: deepcut-razor-slice 1.4s linear infinite;
-  will-change: stroke-dashoffset, opacity;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .deepcut-loader-top {
     animation: none;
-    transform: translate(-1.5px, -3.5px);
+    transform: translate3d(-1.5%, -3.5%, 0);
   }
   .deepcut-loader-bottom {
     animation: none;
-    transform: translate(1.5px, 3.5px);
+    transform: translate3d(1.5%, 3.5%, 0);
   }
   .deepcut-loader-slice {
     animation: none;
     opacity: 0;
   }
-  .deepcut-loader-svg {
+  .deepcut-loader-stage {
     animation: deepcut-reduced-pulse 1.8s ease-in-out infinite;
   }
 }

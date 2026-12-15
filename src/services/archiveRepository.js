@@ -1,3 +1,4 @@
+import { normalizePreferredGenres } from '../utils/backfillGenres'
 import { normalizeLanguageCode } from '../utils/languages'
 import { getRatingTier, migrateNumericRatingToTier } from '../utils/ratings'
 import { requireSupabase } from './supabaseClient'
@@ -100,6 +101,7 @@ const DEFAULT_SETTINGS = {
   providerMode: 'auto',
   bucketListHidden: false,
   preferredLanguages: [],
+  preferredGenres: [],
   landingShelves: DEFAULT_LANDING_SHELVES.map((s) => ({ ...s })),
 }
 
@@ -266,6 +268,7 @@ function mapSettingsRowToModel(row) {
     preferredLanguages: Array.isArray(row.preferred_languages)
       ? Array.from(new Set(row.preferred_languages.map(normalizeLanguageCode).filter(Boolean)))
       : [],
+    preferredGenres: normalizePreferredGenres(row.preferred_genres),
     landingShelves: normalizeLandingShelves(row.landing_shelves),
   }
 }
@@ -284,6 +287,7 @@ function mapSettingsModelToRow(userId, settings) {
     preferred_languages: Array.isArray(merged.preferredLanguages)
       ? Array.from(new Set(merged.preferredLanguages.map(normalizeLanguageCode).filter(Boolean)))
       : [],
+    preferred_genres: normalizePreferredGenres(merged.preferredGenres),
     landing_shelves: normalizeLandingShelves(merged.landingShelves),
   }
 }

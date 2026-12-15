@@ -472,7 +472,7 @@ export function CategoriesView({
           <div
             role="tablist"
             aria-label="Browse mode"
-            className="flex border border-[#1A1A1A] bg-[#000000]"
+            className="no-scrollbar flex max-w-full overflow-x-auto border border-[#1A1A1A] bg-[#000000]"
           >
             {[
               { id: 'all_titles', label: `All Titles (${items.length})` },
@@ -499,7 +499,7 @@ export function CategoriesView({
                       setConfirmDeletePlaylistId(null)
                     }
                   }}
-                  className={`border-r border-[#1A1A1A] px-3 py-1.5 text-xs font-semibold transition-colors last:border-r-0 ${
+                  className={`shrink-0 whitespace-nowrap border-r border-[#1A1A1A] px-3 py-1.5 text-xs font-semibold transition-colors last:border-r-0 ${
                     active
                       ? 'bg-[#FF2A2A] text-white'
                       : 'bg-[#000000] text-[#888888] hover:text-white'
@@ -516,11 +516,11 @@ export function CategoriesView({
       {browseMode === 'all_titles' ? (
         <>
           {/* Sticky Flat-2D Full Archive Filter/Sort Toolbar */}
-          <div className="sticky top-14 z-30 border-b border-[#1A1A1A] bg-[#000000]/95 backdrop-blur-sm sm:top-[70px]">
-            <div className="mx-auto max-w-[1680px] space-y-2.5 px-4 py-3 sm:px-8 lg:px-12">
+          <div className="sticky top-[calc(env(safe-area-inset-top)+3.5rem)] z-30 border-b border-[#1A1A1A] bg-[#000000]/95 backdrop-blur-sm sm:top-[calc(env(safe-area-inset-top)+4.375rem)]">
+            <div className="mx-auto max-w-[1680px] space-y-2 px-4 py-2.5 sm:space-y-2.5 sm:px-8 sm:py-3 lg:px-12">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 {/* Quick Filter Pills */}
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overscroll-x-contain sm:flex-wrap sm:overflow-visible">
                   {[
                     { id: 'all', label: 'All', Icon: null },
                     { id: 'comfort', label: 'Comfort Space', Icon: Coffee },
@@ -537,7 +537,7 @@ export function CategoriesView({
                           setQuickFilter(pill.id)
                           setAllVisibleCount(ALL_TITLES_PAGE_SIZE)
                         }}
-                        className={`inline-flex items-center gap-1.5 border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                        className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border px-2.5 py-1 text-xs font-semibold transition-colors ${
                           active
                             ? 'border-[#FF2A2A] bg-[#140505] text-white'
                             : 'border-[#1A1A1A] bg-[#000000] text-[#AAAAAA] hover:border-[#333333] hover:text-white'
@@ -565,7 +565,7 @@ export function CategoriesView({
                       setAllSort(e.target.value)
                       setAllVisibleCount(ALL_TITLES_PAGE_SIZE)
                     }}
-                    className="border border-[#242424] bg-[#000000] px-2.5 py-1 text-xs font-medium text-white focus:border-[#FF2A2A] focus:outline-none"
+                    className="border border-[#242424] bg-[#000000] px-2.5 py-1 text-base font-medium text-white focus:border-[#FF2A2A] focus:outline-none sm:text-xs"
                   >
                     <option value="recent">Recently Added</option>
                     <option value="year_desc">Release Year (Newest)</option>
@@ -574,16 +574,16 @@ export function CategoriesView({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#141414] pt-2">
+              <div className="flex flex-col gap-2 border-t border-[#141414] pt-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
                 {/* Verdict Filter */}
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto overscroll-x-contain sm:flex-wrap sm:overflow-visible">
                   <button
                     type="button"
                     onClick={() => {
                       setAllVerdict('all')
                       setAllVisibleCount(ALL_TITLES_PAGE_SIZE)
                     }}
-                    className={`border px-2 py-1 text-[11px] font-medium transition-colors ${
+                    className={`shrink-0 whitespace-nowrap border px-2 py-1 text-[11px] font-medium transition-colors ${
                       allVerdict === 'all'
                         ? 'border-[#FF2A2A] bg-[#140505] text-white'
                         : 'border-[#1A1A1A] bg-[#000000] text-[#888888] hover:text-white'
@@ -601,7 +601,7 @@ export function CategoriesView({
                           setAllVerdict(tier.id)
                           setAllVisibleCount(ALL_TITLES_PAGE_SIZE)
                         }}
-                        className={`inline-flex items-center gap-1.5 border px-2 py-1 text-[11px] font-medium transition-colors ${
+                        className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border px-2 py-1 text-[11px] font-medium transition-colors ${
                           active
                             ? 'border-[#FF2A2A] bg-[#140505] text-white'
                             : 'border-[#1A1A1A] bg-[#000000] text-[#888888] hover:text-white'
@@ -615,7 +615,7 @@ export function CategoriesView({
                 </div>
 
                 {/* Media Type / Platform Filter */}
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto overscroll-x-contain sm:flex-wrap sm:overflow-visible">
                   {(isGames
                     ? [
                         { id: 'all', label: 'All Platforms' },
@@ -637,7 +637,7 @@ export function CategoriesView({
                           setAllMediaOrPlatform(opt.id)
                           setAllVisibleCount(ALL_TITLES_PAGE_SIZE)
                         }}
-                        className={`border px-2 py-1 text-[11px] font-medium transition-colors ${
+                        className={`shrink-0 whitespace-nowrap border px-2 py-1 text-[11px] font-medium transition-colors ${
                           active
                             ? 'border-[#FF2A2A] bg-[#140505] text-white'
                             : 'border-[#1A1A1A] bg-[#000000] text-[#888888] hover:text-white'
@@ -748,14 +748,14 @@ export function CategoriesView({
             </div>
 
             {!isGames && industryGroups.length > 0 && (
-              <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-[#141414] pt-3">
+              <div className="no-scrollbar mt-3 flex flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain border-t border-[#141414] pt-3 sm:flex-wrap sm:overflow-visible">
                 <span className="mr-1 shrink-0 font-mono text-[10px] font-semibold tracking-wider text-[#666666] uppercase">
                   Languages
                 </span>
                 <button
                   type="button"
                   onClick={() => setSelectedIndustries([])}
-                  className={`border px-2.5 py-1 text-xs font-medium transition-colors ${
+                  className={`shrink-0 whitespace-nowrap border px-2.5 py-1 text-xs font-medium transition-colors ${
                     selectedIndustries.length === 0
                       ? 'border-[#FF2A2A] bg-[#140505] text-white'
                       : 'border-[#1A1A1A] bg-[#000000] text-[#888888] hover:border-[#333333] hover:text-white'
@@ -771,7 +771,7 @@ export function CategoriesView({
                       type="button"
                       aria-pressed={active}
                       onClick={() => setSelectedIndustries((prev) => toggleInList(prev, group.name))}
-                      className={`border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      className={`shrink-0 whitespace-nowrap border px-2.5 py-1 text-xs font-medium transition-colors ${
                         active
                           ? 'border-[#FF2A2A] bg-[#140505] text-white'
                           : 'border-[#1A1A1A] bg-[#000000] text-[#CCCCCC] hover:border-[#333333] hover:text-white'
@@ -785,7 +785,7 @@ export function CategoriesView({
             )}
 
             {genreGroups.length > 0 && (
-              <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-[#141414] pt-3">
+              <div className="no-scrollbar mt-3 flex flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain border-t border-[#141414] pt-3 sm:flex-wrap sm:overflow-visible">
                 <span className="mr-1 shrink-0 font-mono text-[10px] font-semibold tracking-wider text-[#666666] uppercase">
                   Genres
                 </span>
@@ -797,7 +797,7 @@ export function CategoriesView({
                       type="button"
                       aria-pressed={active}
                       onClick={() => setSelectedGenres((prev) => toggleInList(prev, group.name))}
-                      className={`border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      className={`shrink-0 whitespace-nowrap border px-2.5 py-1 text-xs font-medium transition-colors ${
                         active
                           ? 'border-[#FF2A2A] bg-[#140505] text-white'
                           : 'border-[#1A1A1A] bg-[#000000] text-[#888888] hover:border-[#333333] hover:text-white'
@@ -811,7 +811,7 @@ export function CategoriesView({
             )}
 
             {studioGroups.length > 0 && (
-              <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-[#141414] pt-3">
+              <div className="no-scrollbar mt-3 flex flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain border-t border-[#141414] pt-3 sm:flex-wrap sm:overflow-visible">
                 <span className="mr-1 shrink-0 font-mono text-[10px] font-semibold tracking-wider text-[#666666] uppercase">
                   Studios
                 </span>
@@ -825,7 +825,7 @@ export function CategoriesView({
                       onClick={() =>
                         setSelectedStudio((prev) => (prev === studio.name ? '' : studio.name))
                       }
-                      className={`border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      className={`shrink-0 whitespace-nowrap border px-2.5 py-1 text-xs font-medium transition-colors ${
                         active
                           ? 'border-[#FF2A2A] bg-[#140505] text-white'
                           : 'border-[#1A1A1A] bg-[#000000] text-[#CCCCCC] hover:border-[#333333] hover:text-white'
@@ -839,7 +839,7 @@ export function CategoriesView({
             )}
 
             {franchiseGroups.length > 0 && (
-              <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-[#141414] pt-3">
+              <div className="no-scrollbar mt-3 flex flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain border-t border-[#141414] pt-3 sm:flex-wrap sm:overflow-visible">
                 <span className="mr-1 shrink-0 font-mono text-[10px] font-semibold tracking-wider text-[#666666] uppercase">
                   Franchises
                 </span>
@@ -855,7 +855,7 @@ export function CategoriesView({
                           prev === franchise.name ? '' : franchise.name
                         )
                       }
-                      className={`border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      className={`shrink-0 whitespace-nowrap border px-2.5 py-1 text-xs font-medium transition-colors ${
                         active
                           ? 'border-[#FF2A2A] bg-[#140505] text-white'
                           : 'border-[#1A1A1A] bg-[#000000] text-[#CCCCCC] hover:border-[#333333] hover:text-white'

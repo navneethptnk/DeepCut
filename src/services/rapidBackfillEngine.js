@@ -1,4 +1,13 @@
 import {
+  BACKFILL_GENRES,
+  buildTmdbWithGenresParam,
+  getBackfillGenreByFilterId,
+  hasTmdbTvGenres,
+  itemMatchesAnyCanonicalGenre,
+  itemMatchesCanonicalGenre,
+  normalizePreferredGenres,
+} from '../utils/backfillGenres'
+import {
   CINEMA_LANGUAGES,
   getIndustryForLanguage,
   isIndustryCategory,
@@ -55,6 +64,19 @@ const WIKIDATA_GENRE_QIDS = {
   Q93204: 'Documentary',
 }
 
+const CANONICAL_GENRE_TO_WIKIDATA_CLAUSES = {
+  action: ['P136=Q188473'],
+  comedy: ['P136=Q157443', 'P136=Q1146335'],
+  horror: ['P136=Q200092'],
+  romance: ['P136=Q1054574'],
+  thriller: ['P136=Q2484376'],
+  crime: ['P136=Q959790'],
+  sci_fi: ['P136=Q24925', 'P136=Q471839'],
+  drama: ['P136=Q130232'],
+  mystery: ['P136=Q1200678'],
+  fantasy: ['P136=Q132311', 'P136=Q319221'],
+}
+
 const GENRE_TO_WIKIDATA_STATEMENT = {
   Comedy: 'haswbstatement:P136=Q157443|P136=Q1146335',
   'Crime & Thriller': 'haswbstatement:P136=Q959790|P136=Q2484376|P136=Q1200678',
@@ -67,7 +89,23 @@ const GENRE_TO_WIKIDATA_STATEMENT = {
   Horror: 'haswbstatement:P136=Q200092',
   Romance: 'haswbstatement:P136=Q1054574',
   Adventure: 'haswbstatement:P136=Q319221',
-  Fantasy: 'haswbstatement:P136=Q132311',
+  Fantasy: 'haswbstatement:P136=Q132311|P136=Q319221',
+}
+
+function buildWikidataGenreStatement(genreSlugs) {
+  const normalized = normalizePreferredGenres(genreSlugs)
+  if (normalized.length === 0) return ''
+  const clauses = []
+  const seen = new Set()
+  for (const slug of normalized) {
+    for (const clause of CANONICAL_GENRE_TO_WIKIDATA_CLAUSES[slug] || []) {
+      if (!seen.has(clause)) {
+        seen.add(clause)
+        clauses.push(clause)
+      }
+    }
+  }
+  return clauses.length > 0 ? `haswbstatement:${clauses.join('|')}` : ''
 }
 
 const TMDB_GENRE_IDS = {
@@ -125,18 +163,34 @@ const STEAM_FILTER_QUERIES = {
     'rpg',
     'story rich',
     'open world',
-    'survival',
+    'fighting',
+    'racing',
+    'survival horror',
+    'stealth',
     'strategy',
     'co-op',
     'shooter',
+    'roguelike',
   ],
-  'All-Time Hits': ['top rated', 'classic', 'masterpiece', 'award', 'remastered', 'definitive'],
-  'Open World': ['open world', 'sandbox', 'exploration', 'crafting'],
-  'RPG & Soulslike': ['souls', 'role playing', 'rpg', 'jrpg', 'dark fantasy'],
-  'Story-Driven': ['narrative', 'story rich', 'detective', 'cinematic'],
-  'Action & FPS': ['shooter', 'fps', 'action', 'tactical'],
-  Indie: ['indie', 'roguelike', 'metroidvania', 'pixel art'],
+  'All-Time Hits': [
+    'top rated',
+    'classic',
+    'masterpiece',
+    'award',
+    'remastered',
+    'definitive',
+    'collection',
+    'director cut',
+  ],
+  'Open World': ['open world', 'sandbox', 'exploration', 'crafting', 'survival'],
+  'RPG & Soulslike': ['souls', 'role playing', 'rpg', 'jrpg', 'dark fantasy', 'turn based'],
+  'Story-Driven': ['narrative', 'story rich', 'detective', 'cinematic', 'mystery'],
+  'Action & FPS': ['shooter', 'fps', 'action', 'tactical', 'fighting', 'racing', 'stealth'],
+  Indie: ['indie', 'roguelike', 'metroidvania', 'pixel art', 'puzzle'],
 }
+
+const STEAM_BACKFILL_EXCLUDE_RE =
+  /\b(demo|soundtrack|ost|artbook|season\s+pass|character\s+pass|dlc|expansion\s+pass|upgrade\s+pack|playtest|dedicated\s+server|benchmark|sdk)\b/i
 
 const TASTE_DELTAS = {
   perfect: 3,
@@ -345,7 +399,7 @@ export function createTasteSession() {
   }
 }
 
-export function getBackfillFilters(section, preferredLanguages = []) {
+export function getBackfillFilters(section, preferredLanguages = [], preferredGenres = []) {
   if (section === 'games') {
     return [
       { id: 'For You', label: 'For You', kind: 'vibe' },
@@ -368,6 +422,23 @@ export function getBackfillFilters(section, preferredLanguages = []) {
     })
     .filter(Boolean)
 
+  const preferredGenreSet = new Set(normalizePreferredGenres(preferredGenres))
+  const orderedGenres =
+    preferredGenreSet.size > 0
+      ? [
+          ...BACKFILL_GENRES.filter((g) => preferredGenreSet.has(g.id)),
+          ...BACKFILL_GENRES.filter((g) => !preferredGenreSet.has(g.id)),
+        ]
+      : BACKFILL_GENRES
+
+  const genreChips = orderedGenres.map((genre) => ({
+    id: genre.label,
+    label: genre.label,
+    kind: 'genre',
+    genreSlug: genre.id,
+    preferred: preferredGenreSet.has(genre.id),
+  }))
+
   return [
     { id: 'For You', label: 'For You', kind: 'vibe' },
     { id: 'All-Time Hits', label: 'All-Time Hits', kind: 'vibe' },
@@ -378,9 +449,7 @@ export function getBackfillFilters(section, preferredLanguages = []) {
     { id: '2010s', label: '2010s', kind: 'era' },
     { id: '2000s', label: '2000s', kind: 'era' },
     { id: '90s & Classics', label: '90s & Classics', kind: 'era' },
-    { id: 'Comedy', label: 'Comedy', kind: 'genre' },
-    { id: 'Crime & Thriller', label: 'Crime & Thriller', kind: 'genre' },
-    { id: 'Sci-Fi', label: 'Sci-Fi', kind: 'genre' },
+    ...genreChips,
   ]
 }
 
@@ -450,6 +519,7 @@ function mapTmdbItem(entry, mediaTypeFallback) {
   const genres = Array.isArray(entry.genre_ids)
     ? entry.genre_ids.map((id) => TMDB_GENRE_IDS[id]).filter(Boolean).slice(0, 4)
     : []
+  const tmdbGenreIds = Array.isArray(entry.genre_ids) ? entry.genre_ids : []
   const posterUrl = entry.poster_path ? `${TMDB_IMG_BASE}/w780${entry.poster_path}` : null
   const backdropCardUrl = entry.backdrop_path ? `${TMDB_IMG_BASE}/w1280${entry.backdrop_path}` : null
   const backdropHeroUrl = entry.backdrop_path ? `${TMDB_IMG_BASE}/original${entry.backdrop_path}` : null
@@ -463,6 +533,7 @@ function mapTmdbItem(entry, mediaTypeFallback) {
     title: title || 'Untitled',
     releaseYear: rawDate ? rawDate.slice(0, 4) : '',
     genres,
+    tmdbGenreIds,
     overview: entry.overview || '',
     posterUrl,
     fallbackPosterUrl: posterUrl,
@@ -580,7 +651,7 @@ function mapRawgGame(g) {
   }
 }
 
-function matchesCinemaFilter(item, filter, preferredLanguages = []) {
+function matchesCinemaFilter(item, filter, preferredLanguages = [], preferredGenres = []) {
   if (filter === 'Anime') {
     return Boolean(item.isAnime || item.source === 'anilist' || (item.genres || []).includes('Anime'))
   }
@@ -589,6 +660,20 @@ function matchesCinemaFilter(item, filter, preferredLanguages = []) {
     return false
   }
   if (item.isAnime || item.source === 'anilist' || isTmdbEntryAnime(item)) {
+    return false
+  }
+
+  const selectedGenre = getBackfillGenreByFilterId(filter)
+  if (selectedGenre) {
+    return itemMatchesCanonicalGenre(item, selectedGenre.id)
+  }
+
+  const normalizedPreferredGenres = normalizePreferredGenres(preferredGenres)
+  const shouldApplyPreferredGenres =
+    normalizedPreferredGenres.length > 0 &&
+    !(filter === 'TV Shows' && !hasTmdbTvGenres(normalizedPreferredGenres))
+
+  if (shouldApplyPreferredGenres && !itemMatchesAnyCanonicalGenre(item, normalizedPreferredGenres)) {
     return false
   }
 
@@ -605,14 +690,6 @@ function matchesCinemaFilter(item, filter, preferredLanguages = []) {
   if (filter === 'Movies') return item.mediaType === 'movie'
   if (filter === 'TV Shows') return item.mediaType === 'tv'
 
-  const genresLower = (item.genres || []).map((g) => g.toLowerCase())
-  if (filter === 'Comedy') return genresLower.some((g) => g.includes('comedy'))
-  if (filter === 'Crime & Thriller') {
-    return genresLower.some((g) => g.includes('crime') || g.includes('thriller') || g.includes('mystery'))
-  }
-  if (filter === 'Sci-Fi') {
-    return genresLower.some((g) => g.includes('sci-fi') || g.includes('science fiction'))
-  }
   return true
 }
 
@@ -633,12 +710,41 @@ function matchesGamesFilter(item, filter) {
   return true
 }
 
-function buildTmdbDiscoverParams(filter, mediaType, langCode, page) {
+function getCalibratedMinVotes(langCode, mediaType, activeGenreSlugs, isSingleGenreChip) {
   const langConfig = CINEMA_LANGUAGES[langCode] || { tmdbMinVotes: 250 }
-  const minVotes =
-    mediaType === 'tv'
-      ? Math.max(20, Math.round(langConfig.tmdbMinVotes * 0.35))
-      : langConfig.tmdbMinVotes
+  const baseVotes = langConfig.tmdbMinVotes
+
+  if (mediaType === 'tv') {
+    const scale = isSingleGenreChip ? 0.25 : 0.35
+    return Math.max(15, Math.round(baseVotes * scale))
+  }
+
+  if (isSingleGenreChip) {
+    return Math.max(15, Math.round(baseVotes * 0.45))
+  }
+
+  if (activeGenreSlugs.length > 0 && langCode !== 'en') {
+    return Math.max(15, Math.round(baseVotes * 0.65))
+  }
+
+  return baseVotes
+}
+
+function buildTmdbDiscoverParams(filter, mediaType, langCode, page, preferredGenres = []) {
+  const selectedGenre = getBackfillGenreByFilterId(filter)
+  const normalizedPreferred = normalizePreferredGenres(preferredGenres)
+  const activeGenreSlugs = selectedGenre
+    ? [selectedGenre.id]
+    : filter === 'TV Shows' && !hasTmdbTvGenres(normalizedPreferred)
+      ? []
+      : normalizedPreferred
+
+  const minVotes = getCalibratedMinVotes(
+    langCode,
+    mediaType,
+    activeGenreSlugs,
+    Boolean(selectedGenre)
+  )
 
   const params = new URLSearchParams({
     with_original_language: langCode,
@@ -663,12 +769,11 @@ function buildTmdbDiscoverParams(filter, mediaType, langCode, page) {
   } else if (filter === '90s & Classics') {
     params.set(`${dateKey}.gte`, '1970-01-01')
     params.set(`${dateKey}.lte`, '1999-12-31')
-  } else if (filter === 'Comedy') {
-    params.set('with_genres', '35')
-  } else if (filter === 'Crime & Thriller') {
-    params.set('with_genres', mediaType === 'tv' ? '80,9648' : '80,53')
-  } else if (filter === 'Sci-Fi') {
-    params.set('with_genres', mediaType === 'tv' ? '10765' : '878')
+  }
+
+  const withGenresParam = buildTmdbWithGenresParam(activeGenreSlugs, mediaType)
+  if (withGenresParam) {
+    params.set('with_genres', withGenresParam)
   }
 
   return params.toString()
@@ -703,6 +808,7 @@ async function fetchTmdbBalancedDiscover({
   apiKey,
   filter,
   preferredLanguages,
+  preferredGenres = [],
   page,
   session,
 }) {
@@ -713,16 +819,25 @@ async function fetchTmdbBalancedDiscover({
   const movieWeight = session.mediaTypeWeights.get('movie') || 0
   const preferTvInMix = tvWeight > movieWeight
 
+  const selectedGenre = getBackfillGenreByFilterId(filter)
+  const normalizedPreferred = normalizePreferredGenres(preferredGenres)
+  const activeGenreSlugs = selectedGenre
+    ? [selectedGenre.id]
+    : filter === 'TV Shows' && !hasTmdbTvGenres(normalizedPreferred)
+      ? []
+      : normalizedPreferred
+
   const includeMovies = filter !== 'TV Shows'
+  const canQueryTvForGenres = hasTmdbTvGenres(activeGenreSlugs)
   const includeTv =
-    filter === 'TV Shows' ||
-    filter === 'For You' ||
-    filter === 'All-Time Hits' ||
-    filter === 'Comedy' ||
-    filter === 'Crime & Thriller' ||
-    filter === 'Sci-Fi' ||
-    isIndustryCategory(filter) ||
-    preferTvInMix
+    filter !== 'Movies' &&
+    canQueryTvForGenres &&
+    (filter === 'TV Shows' ||
+      filter === 'For You' ||
+      filter === 'All-Time Hits' ||
+      Boolean(selectedGenre) ||
+      isIndustryCategory(filter) ||
+      preferTvInMix)
 
   let anyMore = false
   const perLangBatches = await Promise.all(
@@ -731,7 +846,7 @@ async function fetchTmdbBalancedDiscover({
       if (includeMovies && filter !== 'TV Shows') {
         requests.push(
           fetchJsonWithTimeout(
-            `${TMDB_BASE_URL}/discover/movie?api_key=${encodeURIComponent(apiKey)}&${buildTmdbDiscoverParams(filter, 'movie', langCode, page)}`
+            `${TMDB_BASE_URL}/discover/movie?api_key=${encodeURIComponent(apiKey)}&${buildTmdbDiscoverParams(filter, 'movie', langCode, page, preferredGenres)}`
           )
             .then((d) => {
               if ((d.total_pages || 1) > page) anyMore = true
@@ -743,7 +858,7 @@ async function fetchTmdbBalancedDiscover({
       if (includeTv && filter !== 'Movies') {
         requests.push(
           fetchJsonWithTimeout(
-            `${TMDB_BASE_URL}/discover/tv?api_key=${encodeURIComponent(apiKey)}&${buildTmdbDiscoverParams(filter, 'tv', langCode, page)}`
+            `${TMDB_BASE_URL}/discover/tv?api_key=${encodeURIComponent(apiKey)}&${buildTmdbDiscoverParams(filter, 'tv', langCode, page, preferredGenres)}`
           )
             .then((d) => {
               if ((d.total_pages || 1) > page) anyMore = true
@@ -755,7 +870,9 @@ async function fetchTmdbBalancedDiscover({
       const chunks = await Promise.all(requests)
       const combined = chunks
         .flat()
-        .filter((item) => item.posterUrl && matchesCinemaFilter(item, filter, preferredLanguages))
+        .filter((item) =>
+          item.posterUrl && matchesCinemaFilter(item, filter, preferredLanguages, preferredGenres)
+        )
       combined.sort(
         (a, b) =>
           scoreCandidateWithProfile(b, session, preferredLanguages) -
@@ -1012,7 +1129,13 @@ async function resolveZeroKeyCinemaPoster(entry) {
   }
 }
 
-async function fetchWikidataPage({ langCode, mediaKind = 'movie', genreFilter = '', offset = 0 }) {
+async function fetchWikidataPage({
+  langCode,
+  mediaKind = 'movie',
+  genreFilter = '',
+  genreSlugs = [],
+  offset = 0,
+}) {
   const langQid = LANGUAGE_TO_WIKIDATA_QID[langCode]
   if (!langQid) return { items: [], totalHits: 0, hasMore: false }
 
@@ -1020,7 +1143,8 @@ async function fetchWikidataPage({ langCode, mediaKind = 'movie', genreFilter = 
     mediaKind === 'tv'
       ? 'haswbstatement:P31=Q5398426|P31=Q1259759'
       : 'haswbstatement:P31=Q11424'
-  const genreClause = GENRE_TO_WIKIDATA_STATEMENT[genreFilter] || ''
+  const genreClause =
+    buildWikidataGenreStatement(genreSlugs) || GENRE_TO_WIKIDATA_STATEMENT[genreFilter] || ''
   const srsearch = [typeClause, `haswbstatement:P364=${langQid}`, 'haswbstatement:P345', genreClause]
     .filter(Boolean)
     .join(' ')
@@ -1118,6 +1242,7 @@ async function fetchWikidataPage({ langCode, mediaKind = 'movie', genreFilter = 
 async function fetchWikidataZeroKeyBalanced({
   filter,
   preferredLanguages,
+  preferredGenres = [],
   session,
   exclusionIndex,
   targetCount = 24,
@@ -1129,9 +1254,18 @@ async function fetchWikidataZeroKeyBalanced({
   const movieWeight = session.mediaTypeWeights.get('movie') || 0
   const preferTvInMix = tvWeight > movieWeight + 1
 
-  // Pick top liked genre to softly weave adaptive suggestions on 'For You'
+  const selectedGenre = getBackfillGenreByFilterId(filter)
+  const normalizedPreferred = normalizePreferredGenres(preferredGenres)
+  const activeGenreSlugs = selectedGenre
+    ? [selectedGenre.id]
+    : filter === 'TV Shows' && !hasTmdbTvGenres(normalizedPreferred)
+      ? []
+      : normalizedPreferred
+  const allowTv = filter === 'TV Shows' || hasTmdbTvGenres(activeGenreSlugs)
+
+  // Pick top liked genre to softly weave adaptive suggestions on 'For You' when All Genres is active
   let topAdaptiveGenre = ''
-  if (filter === 'For You' && session.genreWeights.size > 0) {
+  if (filter === 'For You' && activeGenreSlugs.length === 0 && session.genreWeights.size > 0) {
     const sortedGenres = Array.from(session.genreWeights.entries())
       .filter(([, w]) => w > 1.5)
       .sort((a, b) => b[1] - a[1])
@@ -1146,22 +1280,25 @@ async function fetchWikidataZeroKeyBalanced({
   const perLangResolved = await Promise.all(
     targetLanguages.map(async (langCode) => {
       const wantTv =
-        filter === 'TV Shows' ||
-        ((filter === 'For You' || isIndustryCategory(filter)) &&
-          !session.cursors[`wd:${langCode}:tvExhausted`] &&
-          ((session.cursors[`${langCode}:mixTick`] || 0) % (preferTvInMix ? 2 : 3) === 1))
+        allowTv &&
+        (filter === 'TV Shows' ||
+          ((filter === 'For You' || isIndustryCategory(filter)) &&
+            !session.cursors[`wd:${langCode}:tvExhausted`] &&
+            ((session.cursors[`${langCode}:mixTick`] || 0) % (preferTvInMix ? 2 : 3) === 1)))
 
       const mediaKind = filter === 'Movies' ? 'movie' : wantTv ? 'tv' : 'movie'
       session.cursors[`${langCode}:mixTick`] = (session.cursors[`${langCode}:mixTick`] || 0) + 1
 
       const genreKey =
-        GENRE_TO_WIKIDATA_STATEMENT[filter]
-          ? filter
-          : topAdaptiveGenre && (session.cursors[`${langCode}:mixTick`] || 0) % 2 === 0
-            ? topAdaptiveGenre
-            : ''
+        activeGenreSlugs.length === 0 &&
+        topAdaptiveGenre &&
+        (session.cursors[`${langCode}:mixTick`] || 0) % 2 === 0
+          ? topAdaptiveGenre
+          : ''
 
-      const offsetKey = `wd:${langCode}:${mediaKind}:${genreKey || 'all'}`
+      const genreOffsetTag =
+        activeGenreSlugs.length > 0 ? activeGenreSlugs.join(',') : genreKey || 'all'
+      const offsetKey = `wd:${langCode}:${mediaKind}:${genreOffsetTag}`
       const offset = session.langOffsets[offsetKey] || 0
       session.langOffsets[offsetKey] = offset + 24
 
@@ -1169,6 +1306,7 @@ async function fetchWikidataZeroKeyBalanced({
         langCode,
         mediaKind,
         genreFilter: genreKey,
+        genreSlugs: activeGenreSlugs,
         offset,
       })
 
@@ -1183,13 +1321,14 @@ async function fetchWikidataZeroKeyBalanced({
         (!pageRes.hasMore || pageRes.items.length < 8) &&
         filter !== 'TV Shows'
       ) {
-        const fallbackOffsetKey = `wd:${langCode}:movie:${genreKey || 'all'}`
+        const fallbackOffsetKey = `wd:${langCode}:movie:${genreOffsetTag}`
         const fallbackOffset = session.langOffsets[fallbackOffsetKey] || 0
         session.langOffsets[fallbackOffsetKey] = fallbackOffset + 24
         const movieRes = await fetchWikidataPage({
           langCode,
           mediaKind: 'movie',
           genreFilter: genreKey,
+          genreSlugs: activeGenreSlugs,
           offset: fallbackOffset,
         })
         if (movieRes.hasMore) anyMore = true
@@ -1203,7 +1342,7 @@ async function fetchWikidataZeroKeyBalanced({
       // Filter candidates BEFORE resolving posters so we don't waste poster lookups on already-archived titles
       const candidates = pageRes.items.filter(
         (entry) =>
-          matchesCinemaFilter(entry, filter, preferredLanguages) &&
+          matchesCinemaFilter(entry, filter, preferredLanguages, preferredGenres) &&
           !isItemExcluded(entry, exclusionIndex, session.seenKeys, session.actedKeys)
       )
 
@@ -1227,7 +1366,13 @@ async function fetchWikidataZeroKeyBalanced({
   }
 }
 
-async function fetchRelatedRecommendations(item, settings, section, preferredLanguages) {
+async function fetchRelatedRecommendations(
+  item,
+  settings,
+  section,
+  preferredLanguages,
+  preferredGenres = []
+) {
   const { tmdbApiKey, rawgApiKey } = resolveApiKeys(settings)
 
   if (section === 'games') {
@@ -1322,20 +1467,36 @@ async function fetchRelatedRecommendations(item, settings, section, preferredLan
             candidate.posterUrl &&
             !isTmdbEntryAnime(candidate) &&
             (preferredLanguages.length === 0 ||
-              preferredLanguages.includes(candidate.originalLanguage))
+              preferredLanguages.includes(candidate.originalLanguage)) &&
+            itemMatchesAnyCanonicalGenre(candidate, preferredGenres)
         )
 
       if (recs.length >= 4) return recs.slice(0, 10)
 
-      const genreId = TMDB_NAME_TO_GENRE_ID[item.genres?.[0]]
+      const itemFirstGenre = getBackfillGenreByFilterId(item.genres?.[0])
+      const fallbackGenreParam = buildTmdbWithGenresParam(
+        preferredGenres.length > 0
+          ? preferredGenres
+          : itemFirstGenre
+            ? [itemFirstGenre.id]
+            : [],
+        endpoint
+      )
+      const genreId =
+        fallbackGenreParam || (TMDB_NAME_TO_GENRE_ID[item.genres?.[0]] ? String(TMDB_NAME_TO_GENRE_ID[item.genres?.[0]]) : '')
       if (genreId && item.originalLanguage) {
         const discUrl = `${TMDB_BASE_URL}/discover/${endpoint}?api_key=${encodeURIComponent(
           tmdbApiKey
-        )}&with_original_language=${encodeURIComponent(item.originalLanguage)}&with_genres=${genreId}&sort_by=popularity.desc&page=1`
+        )}&with_original_language=${encodeURIComponent(item.originalLanguage)}&with_genres=${encodeURIComponent(genreId)}&sort_by=popularity.desc&page=1`
         const discData = await fetchJsonWithTimeout(discUrl, 7000)
         const discItems = (discData.results || [])
           .map((r) => ({ ...mapTmdbItem(r, endpoint), _fromRelated: true }))
-          .filter((c) => c.posterUrl && !isTmdbEntryAnime(c))
+          .filter(
+            (c) =>
+              c.posterUrl &&
+              !isTmdbEntryAnime(c) &&
+              itemMatchesAnyCanonicalGenre(c, preferredGenres)
+          )
         return [...recs, ...discItems].slice(0, 10)
       }
       return recs
@@ -1355,7 +1516,11 @@ async function fetchRelatedRecommendations(item, settings, section, preferredLan
     const sameLang = entry.originalLanguage === item.originalLanguage
     const sharedGenre = entry.genres.some((g) => itemGenres.has(g.toLowerCase()))
     const sameKind = entry.mediaType === item.mediaType
-    return sameLang && (sharedGenre || sameKind)
+    return (
+      sameLang &&
+      (sharedGenre || sameKind) &&
+      itemMatchesAnyCanonicalGenre(entry, preferredGenres)
+    )
   })
     .sort((a, b) => Number(b.mediaType === item.mediaType) - Number(a.mediaType === item.mediaType))
     .slice(0, 4)
@@ -1371,14 +1536,16 @@ async function fetchRelatedRecommendations(item, settings, section, preferredLan
   const wdRes = await fetchWikidataPage({
     langCode,
     mediaKind: item.mediaType === 'tv' ? 'tv' : 'movie',
-    genreFilter: matchedGenreKey,
+    genreFilter: preferredGenres.length > 0 ? '' : matchedGenreKey,
+    genreSlugs: preferredGenres,
     offset: Math.floor(Math.random() * 2) * 24,
   })
   const wdCandidates = wdRes.items
     .filter(
       (c) =>
         normalizeTitleKey(c.title) !== normalizeTitleKey(item.title) &&
-        !isTmdbEntryAnime(c)
+        !isTmdbEntryAnime(c) &&
+        itemMatchesAnyCanonicalGenre(c, preferredGenres)
     )
     .slice(0, 6)
   const resolvedWd = (await Promise.all(wdCandidates.map(resolveZeroKeyCinemaPoster))).filter(Boolean)
@@ -1395,6 +1562,7 @@ export async function recordBackfillInteraction({
   settings,
   section,
   preferredLanguages = [],
+  preferredGenres = [],
 }) {
   const delta = TASTE_DELTAS[action] ?? 0
   session.tappedCount += 1
@@ -1428,7 +1596,7 @@ export async function recordBackfillInteraction({
 
   if (action === 'perfect' || action === 'go_for_it') {
     session.recentLikes = [item, ...(session.recentLikes || [])].slice(0, 6)
-    fetchRelatedRecommendations(item, settings, section, preferredLanguages)
+    fetchRelatedRecommendations(item, settings, section, preferredLanguages, preferredGenres)
       .then((relatedItems) => {
         if (Array.isArray(relatedItems) && relatedItems.length > 0) {
           session.relatedQueue.push(...relatedItems)
@@ -1443,12 +1611,19 @@ export async function fetchBackfillBatch({
   filter,
   settings,
   preferredLanguages = [],
+  preferredGenres = [],
   exclusionIndex,
   session,
   batchSize = 18,
 }) {
   const { tmdbApiKey, rawgApiKey } = resolveApiKeys(settings)
-  const cursorKey = `${section}:${filter}:${preferredLanguages.join(',')}`
+  const normalizedPreferredGenres =
+    section === 'cinema' ? normalizePreferredGenres(preferredGenres) : []
+  const selectedGenreChip = section === 'cinema' ? getBackfillGenreByFilterId(filter) : null
+  const cursorGenreScope = selectedGenreChip
+    ? `chip:${selectedGenreChip.id}`
+    : normalizedPreferredGenres.join(',')
+  const cursorKey = `${section}:${filter}:${preferredLanguages.join(',')}:${cursorGenreScope}`
   const localSeen = new Set()
   const uniqueBatch = []
   let moreAvailable = true
@@ -1479,7 +1654,10 @@ export async function fetchBackfillBatch({
   if (session.relatedQueue.length > 0) {
     const validRelated = session.relatedQueue.filter((item) => {
       if (section === 'games') return item.mediaType === 'game' && matchesGamesFilter(item, filter)
-      return item.mediaType !== 'game' && matchesCinemaFilter(item, filter, preferredLanguages)
+      return (
+        item.mediaType !== 'game' &&
+        matchesCinemaFilter(item, filter, preferredLanguages, normalizedPreferredGenres)
+      )
     })
     session.relatedQueue = session.relatedQueue.filter((item) => !validRelated.includes(item))
     collectCandidates(validRelated)
@@ -1534,13 +1712,14 @@ export async function fetchBackfillBatch({
       const term = queries[(currentPage - 1) % queries.length]
       try {
         const steamData = await fetchJsonWithTimeout(
-          `/api/steam/storesearch/?term=${encodeURIComponent(term)}&l=english&cc=US`,
+          `/api/steam/storesearch/?term=${encodeURIComponent(term)}&l=english&cc=US&category1=998`,
           6000
         )
         const steamItems = (steamData?.items || [])
+          .filter((entry) => entry?.name && !STEAM_BACKFILL_EXCLUDE_RE.test(entry.name))
           .slice(0, 24)
           .map((entry) =>
-            mapSteamGame(entry.id, entry.name || 'Untitled', {
+            mapSteamGame(entry.id, entry.name.replace(/[™®©]/g, '').trim() || 'Untitled', {
               genres: filter === 'For You' || filter === 'All-Time Hits' ? ['Action'] : [filter],
               popularity: 68,
             })
@@ -1574,6 +1753,7 @@ export async function fetchBackfillBatch({
           apiKey: tmdbApiKey,
           filter,
           preferredLanguages,
+          preferredGenres: normalizedPreferredGenres,
           page: currentPage,
           session,
         })
@@ -1585,7 +1765,7 @@ export async function fetchBackfillBatch({
       if (currentPage === 1) {
         const matchingCurated = CURATED_CINEMA_CATALOG.filter(
           (entry) =>
-            matchesCinemaFilter(entry, filter, preferredLanguages) &&
+            matchesCinemaFilter(entry, filter, preferredLanguages, normalizedPreferredGenres) &&
             !isItemExcluded(entry, exclusionIndex, session.seenKeys, session.actedKeys)
         )
 
@@ -1625,6 +1805,7 @@ export async function fetchBackfillBatch({
         const wdRes = await fetchWikidataZeroKeyBalanced({
           filter,
           preferredLanguages,
+          preferredGenres: normalizedPreferredGenres,
           session,
           exclusionIndex,
           targetCount: batchSize - Math.min(batchSize, pool.length) + 12,
@@ -1632,16 +1813,22 @@ export async function fetchBackfillBatch({
         pool.push(...wdRes.items)
         if (wdRes.hasMore) passHasMore = true
 
-        // Supplement TV Shows / For You with TVMaze English live index when English is active
+        // Supplement TV Shows / For You with TVMaze English live index when English is active and TV genres apply
         const targetLangs = getTargetLanguagesForFilter(filter, preferredLanguages)
+        const allowTvMazeForGenres =
+          filter === 'TV Shows' ||
+          hasTmdbTvGenres(selectedGenreChip ? [selectedGenreChip.id] : normalizedPreferredGenres)
         if (
           targetLangs.includes('en') &&
+          allowTvMazeForGenres &&
           (filter === 'TV Shows' || filter === 'For You' || filter === 'Hollywood') &&
           pool.length < batchSize
         ) {
           const tvMazeRes = await fetchTvMazeBatch(currentPage - 1, targetLangs)
           pool.push(
-            ...tvMazeRes.items.filter((item) => matchesCinemaFilter(item, filter, preferredLanguages))
+            ...tvMazeRes.items.filter((item) =>
+              matchesCinemaFilter(item, filter, preferredLanguages, normalizedPreferredGenres)
+            )
           )
           if (tvMazeRes.hasMore) passHasMore = true
         }

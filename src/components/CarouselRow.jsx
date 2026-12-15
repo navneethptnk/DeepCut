@@ -161,7 +161,7 @@ export function CarouselRow({
         <div
           ref={scrollerRef}
           onScroll={syncScrollMetrics}
-          className="no-scrollbar flex gap-3 overflow-x-auto px-4 pt-3 pb-44 -mb-44 sm:px-8 lg:px-12"
+          className="no-scrollbar flex snap-x snap-proximity gap-3 overflow-x-auto overscroll-x-contain px-4 pt-3 pb-2 scroll-pl-4 sm:px-8 sm:scroll-pl-8 md:pb-44 md:-mb-44 lg:px-12 lg:scroll-pl-12"
         >
           {visibleItems.map((item) => (
             <ArchiveCard

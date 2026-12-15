@@ -61,11 +61,14 @@ export function DetailModal({
   const [detailsError, setDetailsError] = useState('')
   const [syncedKey, setSyncedKey] = useState(`${item.id}:${initialEditMode ? '1' : '0'}`)
   const [syncedSavedNote, setSyncedSavedNote] = useState(item.memoryNote || '')
+  const itemDetailsSig = `${item.certification || ''}|${item.dateWatched || ''}|${(item.customTags || []).join(',')}|${item.posterUrl || ''}|${item.backdropHeroUrl || item.backdropCardUrl || ''}`
+  const [syncedDetailsSig, setSyncedDetailsSig] = useState(itemDetailsSig)
 
   const nextKey = `${item.id}:${initialEditMode ? '1' : '0'}`
   if (syncedKey !== nextKey) {
     setSyncedKey(nextKey)
     setSyncedSavedNote(item.memoryNote || '')
+    setSyncedDetailsSig(itemDetailsSig)
     setMemoryNote(item.memoryNote || '')
     setCertification(item.certification || '')
     setDateWatched(item.dateWatched || '')
@@ -78,16 +81,33 @@ export function DetailModal({
     setPlaylistsOpen(false)
     setEditingNote(Boolean(initialEditMode))
     setEditingDetails(false)
-  } else if (!editingNote && syncedSavedNote !== (item.memoryNote || '')) {
-    setSyncedSavedNote(item.memoryNote || '')
-    setMemoryNote(item.memoryNote || '')
+  } else {
+    if (!editingNote && syncedSavedNote !== (item.memoryNote || '')) {
+      setSyncedSavedNote(item.memoryNote || '')
+      setMemoryNote(item.memoryNote || '')
+    }
+    if (!editingDetails && syncedDetailsSig !== itemDetailsSig) {
+      setSyncedDetailsSig(itemDetailsSig)
+      setCertification(item.certification || '')
+      setDateWatched(item.dateWatched || '')
+      setTags(item.customTags || [])
+      setPosterUrlInput(item.posterUrl || '')
+      setBackdropUrlInput(item.backdropHeroUrl || item.backdropCardUrl || '')
+    }
   }
 
   const noteTextareaRef = useRef(null)
+  const copiedTimerRef = useRef(null)
   const confirmDeleteRef = useRef(confirmDelete)
   useEffect(() => {
     confirmDeleteRef.current = confirmDelete
   }, [confirmDelete])
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+    }
+  }, [])
 
   useEffect(() => {
     if (editingNote) {
@@ -287,8 +307,9 @@ export function DetailModal({
                   onClick={async () => {
                     const result = await onShare(item)
                     if (result?.method === 'copied' || result?.method === 'native') {
+                      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
                       setCopiedShare(true)
-                      window.setTimeout(() => setCopiedShare(false), 1800)
+                      copiedTimerRef.current = window.setTimeout(() => setCopiedShare(false), 1800)
                     }
                   }}
                   className={`flex h-8 w-8 items-center justify-center gap-1.5 border transition-colors duration-150 sm:h-9 sm:w-auto sm:px-3 ${

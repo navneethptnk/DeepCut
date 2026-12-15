@@ -32,6 +32,7 @@ function matchesVaultEntry(candidate, existing) {
 export function SharedListView({
   slug,
   isAuthenticated = false,
+  vaultReady = true,
   archive = [],
   gamesArchive = [],
   bucketList = [],
@@ -292,15 +293,17 @@ export function SharedListView({
                           {isAuthenticated && (
                             <button
                               type="button"
-                              disabled={inArchive || inBucket}
+                              disabled={!vaultReady || inArchive || inBucket}
                               onClick={() => handleAddBucket(item, itemKey)}
                               className={`flex w-full items-center justify-center gap-1 border px-2 py-1.5 text-[11px] font-semibold transition-colors ${
-                                inArchive || inBucket
+                                !vaultReady || inArchive || inBucket
                                   ? 'border-[#1A1A1A] bg-[#050505] text-[#666666]'
                                   : 'border-[#242424] bg-[#000000] text-white hover:border-[#FF2A2A]'
                               }`}
                             >
-                              {inArchive ? (
+                              {!vaultReady ? (
+                                <span>Syncing...</span>
+                              ) : inArchive ? (
                                 <>
                                   <Check className="h-3 w-3 text-emerald-400" />
                                   <span>In Archive</span>

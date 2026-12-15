@@ -100,6 +100,7 @@ export function AddTitleModal({
   initialBucketMode = false,
   settings,
   existingIds,
+  existingBucketIds,
   onClose,
   onSaveTitle,
   onSaveBucketList,
@@ -148,6 +149,7 @@ export function AddTitleModal({
   const { abortListening, clearError } = voice
   const searchInputRef = useRef(null)
   const manualTitleRef = useRef(manualTitle)
+  const detailRequestRef = useRef(0)
   const [viewportBox, setViewportBox] = useState(null)
 
   useEffect(() => {
@@ -185,6 +187,8 @@ export function AddTitleModal({
   }, [initialBucketMode, isGames, clearError])
 
   const handleRequestClose = useCallback(() => {
+    detailRequestRef.current += 1
+    setLoadingDetail(false)
     abortListening()
     resetManualAndLoggingState()
     setSelectedDetail(null)
@@ -196,6 +200,8 @@ export function AddTitleModal({
 
   const handleModeChange = (nextMode) => {
     if (nextMode === mode) return
+    detailRequestRef.current += 1
+    setLoadingDetail(false)
     abortListening()
     resetManualAndLoggingState()
     setSelectedDetail(null)
@@ -283,17 +289,22 @@ export function AddTitleModal({
   }, [query, settings, mode, searchScope, isGames])
 
   const handleSelectResult = async (preview) => {
+    const requestId = ++detailRequestRef.current
     setLoadingDetail(true)
     setErrorMsg('')
     try {
       const full = isGames
         ? await fetchGameDetails(preview, settings)
         : await fetchTitleDetails(preview, settings)
+      if (detailRequestRef.current !== requestId) return
       setSelectedDetail(full)
     } catch (err) {
+      if (detailRequestRef.current !== requestId) return
       setErrorMsg(err?.message || 'Could not load full details for that title.')
     } finally {
-      setLoadingDetail(false)
+      if (detailRequestRef.current === requestId) {
+        setLoadingDetail(false)
+      }
     }
   }
 
@@ -421,36 +432,42 @@ export function AddTitleModal({
     e.preventDefault()
     if (!selectedDetail || savingEntry) return
     setSavingEntry(true)
-    const pending = tagInput.trim()
-    const finalTags =
-      pending && !customTags.some((t) => t.toLowerCase() === pending.toLowerCase())
-        ? [...customTags, pending]
-        : customTags
+    setErrorMsg('')
+    try {
+      const pending = tagInput.trim()
+      const finalTags =
+        pending && !customTags.some((t) => t.toLowerCase() === pending.toLowerCase())
+          ? [...customTags, pending]
+          : customTags
 
-    let itemToSave = {
-      ...selectedDetail,
-      ratingTier,
-      dateWatched,
-      memoryNote: memoryNote.trim(),
-      customTags: finalTags,
-      isFavorite,
-      isPinnedHero: saveToBucket ? false : isPinnedHero,
-      addedAt: Date.now(),
-    }
+      let itemToSave = {
+        ...selectedDetail,
+        ratingTier,
+        dateWatched,
+        memoryNote: memoryNote.trim(),
+        customTags: finalTags,
+        isFavorite,
+        isPinnedHero: saveToBucket ? false : isPinnedHero,
+        addedAt: Date.now(),
+      }
 
-    if (!itemToSave.posterUrl || !itemToSave.backdropHeroUrl) {
-      itemToSave = isGames
-        ? await enrichGameMetadata(itemToSave, settings)
-        : await enrichTitleMetadata(itemToSave, settings)
-    }
+      if (!itemToSave.posterUrl || !itemToSave.backdropHeroUrl) {
+        itemToSave = isGames
+          ? await enrichGameMetadata(itemToSave, settings)
+          : await enrichTitleMetadata(itemToSave, settings)
+      }
 
-    if (saveToBucket && onSaveBucketList) {
-      onSaveBucketList(itemToSave)
-    } else {
-      onSaveTitle(itemToSave)
+      if (saveToBucket && onSaveBucketList) {
+        onSaveBucketList(itemToSave)
+      } else {
+        onSaveTitle(itemToSave)
+      }
+      handleRequestClose()
+    } catch (err) {
+      setErrorMsg(err?.message || 'Could not save entry. Please try again.')
+    } finally {
+      setSavingEntry(false)
     }
-    setSavingEntry(false)
-    handleRequestClose()
   }
 
   const handleSubmitManual = (e) => {
@@ -889,7 +906,9 @@ export function AddTitleModal({
                       {savingEntry
                         ? 'Fetching...'
                         : saveToBucket
-                          ? 'Add to Bucket List'
+                          ? existingBucketIds?.has(selectedDetail.id)
+                            ? 'Update Bucket List'
+                            : 'Add to Bucket List'
                           : existingIds.has(selectedDetail.id)
                             ? 'Update'
                             : 'Save to Archive'}

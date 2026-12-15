@@ -94,14 +94,14 @@ function mapRawgPlatforms(platforms) {
 }
 
 async function searchRawgGames(query, apiKey) {
-  // Platform IDs: 4=PC, 187=PS5, 18=PS4, 186=Xbox Series S/X, 1=Xbox One (no iOS/Android)
+  // Platform IDs: 4=PC, 187=PS5, 18=PS4, 186=Xbox Series S/X, 1=Xbox One, 7=Switch (no iOS/Android)
   const url = `${RAWG_BASE_URL}/games?key=${encodeURIComponent(apiKey)}&search=${encodeURIComponent(
     query
-  )}&platforms=4,187,18,1,186&page_size=10`
+  )}&platforms=4,187,18,1,186,7&page_size=25`
   const data = await fetchJsonWithTimeout(url)
   return (data.results || [])
     .filter((g) => g.background_image)
-    .slice(0, 8)
+    .slice(0, 20)
     .map((g) => ({
       uid: `rawg-game-${g.id}`,
       source: 'rawg',
@@ -141,13 +141,48 @@ async function fetchRawgDetails(id, apiKey) {
   }
 }
 
+const STEAM_JUNK_RE =
+  /\b(demo|soundtrack|ost|artbook|season\s+pass|character\s+pass|dlc|expansion\s+pass|upgrade\s+pack|timesaver|playtest|dedicated\s+server|benchmark|sdk|wallpaper|additional\s+scenario)\b/i
+
+const STEAM_EDITION_SUFFIX_RE =
+  /\b(remastered|definitive|complete|ultimate|goty|game\s+of\s+the\s+year|director'?s?\s+cut|legendary|intergrade|royale|royal|hd|anniversary)\b/i
+
+function normalizeGameKey(title) {
+  return String(title || '')
+    .toLowerCase()
+    .replace(/[™®©]/g, '')
+    .replace(/[^a-z0-9]/g, '')
+}
+
 async function searchSteamGames(query) {
-  const url = `/api/steam/storesearch/?term=${encodeURIComponent(query)}&l=english&cc=US`
+  const url = `/api/steam/storesearch/?term=${encodeURIComponent(query)}&l=english&cc=US&category1=998`
   const data = await fetchJsonWithTimeout(url, 6000)
   const items = Array.isArray(data?.items) ? data.items : []
+  const allBaseKeys = new Set(
+    items
+      .filter((entry) => entry?.name && !String(entry.name).includes(' - '))
+      .map((entry) => normalizeGameKey(entry.name))
+  )
 
-  return items.slice(0, 8).map((entry) => {
+  const filtered = items.filter((entry) => {
+    const name = String(entry?.name || '').trim()
+    if (!name || STEAM_JUNK_RE.test(name)) return false
+    const dashIdx = name.indexOf(' - ')
+    if (dashIdx > 0) {
+      const prefixKey = normalizeGameKey(name.slice(0, dashIdx))
+      const suffix = name.slice(dashIdx + 3)
+      if (allBaseKeys.has(prefixKey) && !STEAM_EDITION_SUFFIX_RE.test(suffix)) {
+        return false
+      }
+    }
+    return true
+  })
+
+  return filtered.slice(0, 12).map((entry) => {
     const appId = entry.id
+    const cleanTitle = String(entry.name || 'Untitled')
+      .replace(/[™®©]/g, '')
+      .trim()
     const verticalArt = `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/library_600x900_2x.jpg`
     const landscapeArt = `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/capsule_616x353.jpg`
     const heroArt = `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/library_hero.jpg`
@@ -157,7 +192,7 @@ async function searchSteamGames(query) {
       source: 'steam',
       externalId: appId,
       mediaType: 'game',
-      title: entry.name || 'Untitled',
+      title: cleanTitle,
       releaseYear: '',
       platforms,
       overview: 'PC video game on Steam.',
@@ -169,15 +204,48 @@ async function searchSteamGames(query) {
   })
 }
 
-async function fetchWikipediaGames(query) {
+const WIKI_GAME_EXTRACT_RE =
+  /\b(video\s+game|fighting\s+game|racing\s+game|action-adventure\s+game|action\s+game|role-playing|rpg|first-person\s+shooter|third-person\s+shooter|shooter\s+game|platform\s+game|platformer|survival\s+horror|horror\s+game|stealth\s+game|strategy\s+game|simulation\s+game|sports\s+game|adventure\s+game|puzzle\s+game|arcade\s+game|metroidvania|roguelike|battle\s+royale|mmorpg|playstation|xbox|windows|nintendo|game\s+boy|codemasters|bandai\s+namco)\b/i
+
+const WIKI_NON_GAME_TITLE_RE =
+  /\b(disambiguation|film|soundtrack|comics?|tv\s+series|television\s+series|novel|manga|character|franchise|album|band|youtube|industry|troupe|list\s+of)\b/i
+
+const WIKI_NON_GAME_EXTRACT_RE =
+  /\b(fictional\s+character|is\s+a\s+character|sketch\s+comedy|television\s+series|studio\s+album|may\s+refer\s+to|video\s+game\s+series|game\s+series|media\s+franchise|comic\s+book)\b/i
+
+async function queryWikipediaPages(searchTerm, limit = 20) {
   const url = `${WIKI_API_URL}?action=query&generator=search&gsrsearch=${encodeURIComponent(
-    `${query} video game`
-  )}&gsrlimit=6&prop=pageimages|extracts|pageprops&piprop=original|thumbnail&pithumbsize=1200&pilicense=any&exintro=1&explaintext=1&format=json&origin=*`
-  const data = await fetchJsonWithTimeout(url, 6000)
+    searchTerm
+  )}&gsrlimit=${limit}&prop=pageimages|extracts|pageprops&piprop=original|thumbnail&pithumbsize=1200&pilicense=any&exintro=1&explaintext=1&format=json&origin=*`
+  const data = await fetchJsonWithTimeout(url, 6500)
   const pages = Object.values(data?.query?.pages || {})
   pages.sort((a, b) => (a.index ?? 99) - (b.index ?? 99))
-
   return pages
+}
+
+async function fetchWikipediaGames(query) {
+  const trimmed = String(query || '').trim()
+  const wordCount = trimmed.split(/\s+/).filter(Boolean).length
+
+  const [broadRes, titleRes] = await Promise.allSettled([
+    queryWikipediaPages(`${trimmed} video game`, 20),
+    wordCount <= 4
+      ? queryWikipediaPages(`intitle:"${trimmed.replace(/"/g, '')}"`, 20)
+      : Promise.resolve([]),
+  ])
+
+  const mergedPages = []
+  const seenPageIds = new Set()
+  for (const res of [broadRes, titleRes]) {
+    if (res.status !== 'fulfilled') continue
+    for (const page of res.value) {
+      if (!page?.pageid || seenPageIds.has(page.pageid)) continue
+      seenPageIds.add(page.pageid)
+      mergedPages.push(page)
+    }
+  }
+
+  return mergedPages
     .filter((page) => {
       const t = (page.title || '').toLowerCase()
       const ex = (page.extract || '').toLowerCase()
@@ -186,26 +254,25 @@ async function fetchWikipediaGames(query) {
         !ex.includes('playstation') &&
         !ex.includes('xbox') &&
         !ex.includes('windows') &&
-        !ex.includes('pc')
+        !ex.includes('pc') &&
+        !ex.includes('nintendo')
       return (
         Boolean(page.thumbnail?.source || page.original?.source) &&
-        !t.includes('disambiguation') &&
-        !t.includes('(film)') &&
-        !t.includes('(soundtrack)') &&
+        !WIKI_NON_GAME_TITLE_RE.test(t) &&
+        !WIKI_NON_GAME_EXTRACT_RE.test(ex) &&
         !looksLikeMobileOnly &&
-        (ex.includes('video game') ||
-          ex.includes('role-playing') ||
-          ex.includes('action game') ||
-          ex.includes('playstation') ||
-          ex.includes('xbox') ||
-          ex.includes('windows'))
+        WIKI_GAME_EXTRACT_RE.test(ex)
       )
     })
-    .slice(0, 5)
+    .slice(0, 20)
     .map((page) => {
-      const cleanTitle = page.title.replace(/\s*\(video game\)\s*$/i, '').trim()
+      const rawTitle = page.title || ''
+      const yearParenMatch = rawTitle.match(/\((\d{4})\s+video\s+game\)/i)
+      const cleanTitle = rawTitle
+        .replace(/\s*\((?:\d{4}\s+)?video\s+game\)\s*$/i, '')
+        .trim()
       const extract = page.extract ? page.extract.split('\n')[0] : ''
-      const yearMatch = extract.match(/\b(19\d\d|20[0-3]\d)\b/)
+      const yearMatch = yearParenMatch || extract.match(/\b(19\d\d|20[0-3]\d)\b/)
       const imgMeta = page.original || page.thumbnail
       const img = page.original?.source || page.thumbnail?.source || null
       const w = Number(imgMeta?.width || 0)
@@ -219,6 +286,7 @@ async function fetchWikipediaGames(query) {
         mediaType: 'game',
         title: cleanTitle,
         releaseYear: yearMatch ? yearMatch[1] : '',
+        isYearDisambiguated: Boolean(yearParenMatch),
         platforms: [],
         overview: extract,
         posterUrl: isLandscape ? null : img,
@@ -308,6 +376,23 @@ async function fetchWikidataGameClaims(wikidataId, titleFallback) {
   }
 }
 
+function scoreGameResult(item, query) {
+  const qNorm = normalizeGameKey(query)
+  const qLower = String(query || '').trim().toLowerCase()
+  const titleNorm = normalizeGameKey(item.title)
+  const titleLower = String(item.title || '').toLowerCase()
+
+  let score = item.source === 'steam' ? 8 : 4
+  if (titleNorm === qNorm) score += 120
+  else if (titleLower.startsWith(qLower) || titleNorm.startsWith(qNorm)) score += 70
+  else if (qLower && titleLower.includes(qLower)) score += 35
+
+  if (/\b(?:colin\s+mcrae|dirt|tekken|forza|need\s+for\s+speed|gran\s+turismo)\b/i.test(item.title)) {
+    score += 10
+  }
+  return score
+}
+
 export async function searchGames(query, settings) {
   const rawgKey = resolveRawgKey(settings)
   if (rawgKey) {
@@ -327,20 +412,45 @@ export async function searchGames(query, settings) {
   const steam = steamRes.status === 'fulfilled' ? steamRes.value : []
   const wiki = wikiRes.status === 'fulfilled' ? wikiRes.value : []
 
-  const seenTitles = new Set()
+  const seenKeys = new Map()
   const merged = []
 
   const pushUnique = (item) => {
-    const key = item.title.toLowerCase().replace(/[^a-z0-9]/g, '')
-    if (!key || seenTitles.has(key)) return
-    seenTitles.add(key)
+    const baseKey = normalizeGameKey(item.title)
+    if (!baseKey) return
+    const existingIdx = seenKeys.get(baseKey)
+    if (existingIdx !== undefined) {
+      const existing = merged[existingIdx]
+      // Keep distinct-year remakes/reboots (e.g. Resident Evil 4 2005 vs 2023, God of War 2005 vs 2018)
+      const distinctYears =
+        existing.releaseYear &&
+        item.releaseYear &&
+        Math.abs(Number(existing.releaseYear) - Number(item.releaseYear)) >= 4
+      const steamVsClassicWiki =
+        existing.source === 'steam' &&
+        !existing.releaseYear &&
+        item.isYearDisambiguated &&
+        item.releaseYear &&
+        Number(item.releaseYear) < 2017
+      if (distinctYears || steamVsClassicWiki) {
+        const yearKey = `${baseKey}::${item.releaseYear}`
+        if (!seenKeys.has(yearKey)) {
+          seenKeys.set(yearKey, merged.length)
+          merged.push(item)
+        }
+      }
+      return
+    }
+    seenKeys.set(baseKey, merged.length)
     merged.push(item)
   }
 
   steam.forEach(pushUnique)
   wiki.forEach(pushUnique)
 
-  return { provider: 'public', results: merged.slice(0, 10) }
+  merged.sort((a, b) => scoreGameResult(b, query) - scoreGameResult(a, query))
+
+  return { provider: 'public', results: merged.slice(0, 24) }
 }
 
 function mapSteamAgeToEsrb(reqAge) {
@@ -481,7 +591,10 @@ export async function enrichGameMetadata(draft, settings, options = {}) {
           ? draft.cast
           : details.cast || [],
       overview:
-        !force && draft.overview && draft.overview !== 'Personal game archive entry.'
+        !force &&
+        draft.overview &&
+        draft.overview !== 'Personal game archive entry.' &&
+        draft.overview !== 'No synopsis available.'
           ? draft.overview
           : details.overview || draft.overview || '',
       posterUrl: cleanPoster || upgradeArtworkUrl(details.posterUrl, 'poster') || upgradeArtworkUrl(details.backdropCardUrl, 'poster') || null,

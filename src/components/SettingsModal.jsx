@@ -8,6 +8,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  Film,
   Globe,
   Link2,
   LogOut,
@@ -24,6 +25,7 @@ import {
   normalizeLandingShelves,
   readLegacyLocalBackup,
 } from '../services/archiveRepository'
+import { BACKFILL_GENRES, normalizePreferredGenres } from '../utils/backfillGenres'
 import { LANGUAGE_OPTIONS, normalizeLanguageCode } from '../utils/languages'
 import { copyShareText } from '../utils/shareLink'
 import { DeepCutLoader } from './DeepCutLoader'
@@ -78,6 +80,29 @@ export function SettingsModal({
     [rawPreferredLanguages]
   )
 
+  const rawPreferredGenres = settings?.preferredGenres
+  const preferredGenres = useMemo(
+    () => normalizePreferredGenres(rawPreferredGenres),
+    [rawPreferredGenres]
+  )
+  const [localGenres, setLocalGenres] = useState(() =>
+    normalizePreferredGenres(rawPreferredGenres)
+  )
+  const [syncedGenresKey, setSyncedGenresKey] = useState(() =>
+    normalizePreferredGenres(rawPreferredGenres).join(',')
+  )
+  const nextGenresKey = preferredGenres.join(',')
+  if (syncedGenresKey !== nextGenresKey && busyAction !== 'genres') {
+    setSyncedGenresKey(nextGenresKey)
+    setLocalGenres(preferredGenres)
+  }
+  const latestGenresRef = useRef(localGenres)
+  const genreSaveChainRef = useRef(Promise.resolve())
+  const settingsRef = useRef(settings)
+  useEffect(() => {
+    settingsRef.current = settings
+  }, [settings])
+
   const rawLandingShelves = settings?.landingShelves
   const landingShelves = useMemo(
     () => normalizeLandingShelves(rawLandingShelves),
@@ -101,7 +126,25 @@ export function SettingsModal({
 
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key !== 'Escape') return
+      const activeEl = document.activeElement
+      const tag = activeEl?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+        e.preventDefault()
+        activeEl.blur()
+        return
+      }
+      if (confirmClear) {
+        e.preventDefault()
+        setConfirmClear(false)
+        return
+      }
+      if (confirmRevokeId) {
+        e.preventDefault()
+        setConfirmRevokeId(null)
+        return
+      }
+      onClose()
     }
     window.addEventListener('keydown', onKeyDown)
     document.body.style.overflow = 'hidden'
@@ -109,7 +152,7 @@ export function SettingsModal({
       window.removeEventListener('keydown', onKeyDown)
       document.body.style.overflow = ''
     }
-  }, [onClose])
+  }, [onClose, confirmClear, confirmRevokeId])
 
   const handleSelectTab = (nextTab) => {
     setTab(nextTab)
@@ -213,6 +256,45 @@ export function SettingsModal({
     }
   }
 
+  const persistPreferredGenres = (nextGenres, successMsg) => {
+    latestGenresRef.current = nextGenres
+    setLocalGenres(nextGenres)
+    setSyncedGenresKey(nextGenres.join(','))
+    setBusyAction('genres')
+    genreSaveChainRef.current = genreSaveChainRef.current
+      .catch(() => {})
+      .then(async () => {
+        await onSaveSettings({
+          ...settingsRef.current,
+          preferredGenres: nextGenres,
+        })
+        notify(successMsg)
+      })
+      .catch((err) => {
+        setLocalGenres(preferredGenres)
+        setSyncedGenresKey(preferredGenres.join(','))
+        notify(err?.message || 'Could not save genre preferences.', 'error')
+      })
+      .finally(() => {
+        setBusyAction((curr) => (curr === 'genres' ? '' : curr))
+      })
+  }
+
+  const handleSelectAllGenres = () => {
+    if (latestGenresRef.current.length === 0) return
+    persistPreferredGenres([], 'Preferred genres set to All.')
+  }
+
+  const handleTogglePreferredGenre = (slug) => {
+    const current = latestGenresRef.current
+    const exists = current.includes(slug)
+    const next = exists ? current.filter((g) => g !== slug) : [...current, slug]
+    persistPreferredGenres(
+      next,
+      next.length === 0 ? 'Preferred genres set to All.' : 'Preferred genres updated.'
+    )
+  }
+
   const handleUpdateShelves = async (nextShelves) => {
     if (busyAction) return
     const normalized = normalizeLandingShelves(nextShelves)
@@ -270,7 +352,7 @@ export function SettingsModal({
       exit={{ opacity: 0 }}
       transition={{ duration: 0.22, ease: EASE }}
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto overscroll-contain bg-[#000000]/85 px-2.5 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-4 sm:items-center sm:px-6 sm:py-10"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-hidden bg-[#000000]/85 px-2.5 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-[calc(env(safe-area-inset-bottom)+0.75rem)] sm:items-center sm:px-6 sm:py-10"
     >
       <motion.div
         initial={{ opacity: 0, y: 14 }}
@@ -281,9 +363,9 @@ export function SettingsModal({
         role="dialog"
         aria-modal="true"
         aria-label="Settings"
-        className="w-full max-w-lg border border-[#242424] bg-[#000000] sm:my-auto"
+        className="flex max-h-full w-full max-w-lg flex-col overflow-hidden border border-[#242424] bg-[#000000] sm:my-auto sm:max-h-[86dvh]"
       >
-        <div className="flex items-center justify-between border-b border-[#1A1A1A] px-5 py-4">
+        <div className="flex shrink-0 items-center justify-between border-b border-[#1A1A1A] px-5 py-4">
           <h2 className="font-display text-lg font-bold text-white">Settings</h2>
           <button
             type="button"
@@ -295,7 +377,7 @@ export function SettingsModal({
           </button>
         </div>
 
-        <div className="no-scrollbar flex overflow-x-auto border-b border-[#1A1A1A] px-5">
+        <div className="no-scrollbar flex shrink-0 overflow-x-auto border-b border-[#1A1A1A] px-5">
           {[
             { id: 'account', label: 'Account' },
             { id: 'shelves', label: 'Landing Shelves' },
@@ -317,7 +399,7 @@ export function SettingsModal({
           ))}
         </div>
 
-        <div className="p-5 sm:p-6">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 sm:p-6">
           {statusMessage && (
             <div
               className={`mb-4 border px-3.5 py-2 text-xs font-medium ${
@@ -530,7 +612,7 @@ export function SettingsModal({
                           value={shelf.spotlightCategory || '__recent__'}
                           disabled={busyAction === 'shelves'}
                           onChange={(e) => handleSpotlightChange(e.target.value)}
-                          className="w-full border border-[#242424] bg-[#000000] px-2.5 py-1.5 text-xs font-medium text-white focus:border-[#FF2A2A] focus:outline-none"
+                          className="w-full border border-[#242424] bg-[#000000] px-2.5 py-1.5 text-base font-medium text-white focus:border-[#FF2A2A] focus:outline-none sm:text-xs"
                         >
                           <option value="__recent__">
                             {isGames ? 'Recently Played (Default)' : 'Recently Logged (Default)'}
@@ -738,6 +820,62 @@ export function SettingsModal({
                     })}
                   </div>
                 )}
+              </div>
+
+              <div className="border border-[#1A1A1A] bg-[#000000] p-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <Film className="h-3.5 w-3.5 shrink-0 text-[#888888]" />
+                      <p className="text-xs font-bold text-white">
+                        Preferred Genres (Rapid Backfill)
+                      </p>
+                    </div>
+                    <p className="mt-1 text-[11px] text-[#888888]">
+                      {localGenres.length === 0
+                        ? 'All Genres'
+                        : localGenres
+                            .map(
+                              (slug) =>
+                                BACKFILL_GENRES.find((g) => g.id === slug)?.label || slug
+                            )
+                            .join(' · ')}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-3 flex flex-wrap gap-1.5 border-t border-[#1A1A1A] pt-3">
+                  <button
+                    type="button"
+                    aria-pressed={localGenres.length === 0}
+                    onClick={handleSelectAllGenres}
+                    className={`border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                      localGenres.length === 0
+                        ? 'border-[#FF2A2A] bg-[#140505] text-white'
+                        : 'border-[#1A1A1A] bg-[#000000] text-[#888888] hover:border-[#333333] hover:text-white'
+                    }`}
+                  >
+                    All
+                  </button>
+                  {BACKFILL_GENRES.map((genre) => {
+                    const active = localGenres.includes(genre.id)
+                    return (
+                      <button
+                        key={genre.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => handleTogglePreferredGenre(genre.id)}
+                        className={`border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                          active
+                            ? 'border-[#FF2A2A] bg-[#140505] text-white'
+                            : 'border-[#1A1A1A] bg-[#000000] text-[#888888] hover:border-[#333333] hover:text-white'
+                        }`}
+                      >
+                        {genre.label}
+                      </button>
+                    )
+                  })}
+                </div>
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

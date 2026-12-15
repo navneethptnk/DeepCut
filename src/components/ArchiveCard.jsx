@@ -132,13 +132,13 @@ export const ArchiveCard = memo(function ArchiveCard({
         }
       }}
       style={{ WebkitTouchCallout: 'none' }}
-      className={`pointer-events-auto relative select-none ${sizeClass} ${
+      className={`pointer-events-auto relative snap-start select-none ${sizeClass} ${
         expanded ? 'z-50' : 'z-10'
       }`}
     >
       <div
         onClick={handleCardClick}
-        className={`relative w-full cursor-pointer border bg-[#000000] transition-colors duration-250 ${
+        className={`relative w-full cursor-pointer border bg-[#000000] transition-all duration-200 active:opacity-80 md:active:opacity-100 ${
           expanded ? 'border-[#FF2A2A]' : 'border-[#1A1A1A] hover:border-[#444444]'
         }`}
       >

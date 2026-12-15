@@ -70,6 +70,7 @@ const EMPTY_SETTINGS = {
   providerMode: 'auto',
   bucketListHidden: false,
   preferredLanguages: [],
+  preferredGenres: [],
   landingShelves: DEFAULT_LANDING_SHELVES,
 }
 
@@ -180,6 +181,7 @@ export function App() {
 
   const attemptedEnrichRef = useRef(new Set())
   const enrichInFlightRef = useRef(false)
+  const toastTimerRef = useRef(null)
   const hasPendingShareRef = useRef(Boolean(sharedItem))
   useEffect(() => {
     hasPendingShareRef.current = Boolean(sharedItem)
@@ -206,10 +208,18 @@ export function App() {
   const setActiveBucketItems = isGames ? setGamesBucketList : setBucketList
 
   const showToast = useCallback((message) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
     setToast(message)
-    setTimeout(() => {
+    toastTimerRef.current = setTimeout(() => {
       setToast((current) => (current === message ? null : current))
+      toastTimerRef.current = null
     }, 2600)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+    }
   }, [])
 
   const resetAllInMemoryState = useCallback(() => {
@@ -383,11 +393,11 @@ export function App() {
   }, [])
 
   useEffect(() => {
-    if (!userId || sharedListSlug) return
+    if (sharedListSlug) return
     document.title = isGames
       ? 'DeepCut Games — Personal Game Archive'
       : 'DeepCut — Personal Cinema & TV Archive'
-  }, [isGames, userId, sharedListSlug])
+  }, [isGames, sharedListSlug])
 
   const handleSectionChange = useCallback(
     (nextSection) => {
@@ -502,6 +512,10 @@ export function App() {
   }, [activeItems, isGames, section, settings, userId, hydratedUserId, enrichTick])
 
   const existingIds = useMemo(() => new Set(activeItems.map((item) => item.id)), [activeItems])
+  const existingBucketIds = useMemo(
+    () => new Set(activeBucketItems.map((item) => item.id)),
+    [activeBucketItems]
+  )
 
   const isGamePick = (item) =>
     item.isComfort ||
@@ -727,13 +741,33 @@ export function App() {
     if (!userId) return
     const defaultMediaType = isGames ? 'game' : 'movie'
     const normalized = normalizeItem(newItem, defaultMediaType)
-    setActiveItems((prev) => applyUpsertToList(prev, normalized, defaultMediaType, true))
+    setActiveItems((prev) => {
+      const next = applyUpsertToList(prev, normalized, defaultMediaType, true)
+      if (!normalized.isPinnedHero) return next
+      return next.map((entry) =>
+        entry.id === normalized.id ? entry : { ...entry, isPinnedHero: false }
+      )
+    })
     if (normalized.isPinnedHero) setHeroOverrideId(normalized.id)
+
+    const wasInBucket = activeBucketItems.some((entry) => entry.id === normalized.id)
+    if (wasInBucket) {
+      setActiveBucketItems((prev) => prev.filter((entry) => entry.id !== normalized.id))
+      deleteVaultItem(section, 'bucket_list', userId, normalized.id).catch(() => {})
+    }
+
     showToast(`Saved "${normalized.title}" to your ${isGames ? 'games archive' : 'archive'}.`)
 
-    upsertVaultItem(section, 'archive', userId, normalized).catch(() => {
-      showToast('Cloud sync failed for that entry.')
-    })
+    upsertVaultItem(section, 'archive', userId, normalized)
+      .then(() => {
+        if (normalized.isPinnedHero) {
+          return pinVaultHero(section, normalized.id)
+        }
+        return undefined
+      })
+      .catch(() => {
+        showToast('Cloud sync failed for that entry.')
+      })
   }
 
   const handleUpdateTitle = (id, patch) => {
@@ -898,6 +932,39 @@ export function App() {
       const safeSection = targetSec === 'games' ? 'games' : 'cinema'
       const defaultMediaType = safeSection === 'games' ? 'game' : 'movie'
       const setter = safeSection === 'games' ? setGamesBucketList : setBucketList
+      const targetArchive = safeSection === 'games' ? gamesArchiveRef.current : archiveRef.current
+      const targetBucket = safeSection === 'games' ? gamesBucketList : bucketList
+      const candTitle = String(rawItem.title || '').trim().toLowerCase()
+      const candYear = String(rawItem.releaseYear || '').trim()
+      const isDuplicate = (entry) => {
+        if (
+          rawItem.externalId &&
+          entry.externalId &&
+          rawItem.source &&
+          entry.source === rawItem.source &&
+          String(entry.externalId) === String(rawItem.externalId)
+        ) {
+          return true
+        }
+        const existTitle = String(entry.title || '').trim().toLowerCase()
+        if (!candTitle || candTitle !== existTitle) return false
+        if (rawItem.mediaType && entry.mediaType && rawItem.mediaType !== entry.mediaType) {
+          return false
+        }
+        const existYear = String(entry.releaseYear || '').trim()
+        if (candYear && existYear && candYear !== existYear) return false
+        return true
+      }
+
+      if (targetArchive.some(isDuplicate)) {
+        showToast(`"${rawItem.title}" is already in your Archive.`)
+        return
+      }
+      if (targetBucket.some(isDuplicate)) {
+        showToast(`"${rawItem.title}" is already in your Bucket List.`)
+        return
+      }
+
       const entry = normalizeItem(
         {
           title: rawItem.title,
@@ -926,7 +993,7 @@ export function App() {
         showToast('Could not sync Bucket List item.')
       })
     },
-    [userId, showToast]
+    [userId, bucketList, gamesBucketList, showToast]
   )
 
   const handleRefreshMetadata = async (item) => {
@@ -1178,6 +1245,21 @@ export function App() {
     setCategoriesInitialFocus(null)
     setActiveTab('all')
     enrichInFlightRef.current = false
+
+    const affectedPlaylists = playlists.filter(
+      (pl) => pl.section === section && pl.itemIds.length > 0
+    )
+    if (affectedPlaylists.length > 0) {
+      setPlaylists((prev) =>
+        prev.map((pl) => (pl.section === section ? { ...pl, itemIds: [] } : pl))
+      )
+      await Promise.all(
+        affectedPlaylists.map((pl) =>
+          updateUserPlaylist(userId, pl.id, { itemIds: [] }).catch(() => {})
+        )
+      )
+    }
+
     showToast(isGames ? 'Games archive cleared.' : 'Cinema archive cleared.')
   }
 
@@ -1393,6 +1475,7 @@ export function App() {
           key={sharedListSlug}
           slug={sharedListSlug}
           isAuthenticated={Boolean(user)}
+          vaultReady={Boolean(!user || hydratedUserId === userId)}
           archive={archive}
           gamesArchive={gamesArchive}
           bucketList={bucketList}
@@ -1407,7 +1490,7 @@ export function App() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 10 }}
               transition={{ duration: 0.22, ease: EASE }}
-              className="fixed right-4 bottom-20 z-50 border border-[#FF2A2A] bg-[#000000] px-4 py-2.5 text-xs font-medium text-white lg:right-5 lg:bottom-5 lg:text-sm"
+              className="fixed right-4 bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] left-4 z-50 border border-[#FF2A2A] bg-[#000000] px-4 py-2.5 text-center text-xs font-medium text-white sm:left-auto sm:text-left lg:right-5 lg:bottom-5 lg:text-sm"
             >
               {toast}
             </motion.div>
@@ -1468,7 +1551,7 @@ export function App() {
       />
 
       {activeItems.length === 0 ? (
-        <div className="pb-28 lg:pb-20">
+        <div className="pb-[calc(env(safe-area-inset-bottom)+6.5rem)] lg:pb-20">
           <EmptyState
             section={section}
             onAddFirst={() => setAddState({ bucket: false })}
@@ -1484,7 +1567,7 @@ export function App() {
           />
         </div>
       ) : (
-        <main className="pb-28 lg:pb-24">
+        <main className="pb-[calc(env(safe-area-inset-bottom)+6.5rem)] lg:pb-24">
           {!isFiltering && activeTab === 'all' && featuredHero && (
             <HeroBillboard
               item={featuredHero}
@@ -1762,6 +1845,7 @@ export function App() {
             initialBucketMode={addState.bucket}
             settings={settings}
             existingIds={existingIds}
+            existingBucketIds={existingBucketIds}
             onClose={() => setAddState(null)}
             onSaveTitle={handleSaveTitle}
             onSaveBucketList={handleSaveBucketList}
@@ -1855,7 +1939,7 @@ export function App() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 10 }}
             transition={{ duration: 0.22, ease: EASE }}
-            className="fixed right-4 bottom-20 z-50 border border-[#FF2A2A] bg-[#000000] px-4 py-2.5 text-xs font-medium text-white lg:right-5 lg:bottom-5 lg:text-sm"
+            className="fixed right-4 bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] left-4 z-50 border border-[#FF2A2A] bg-[#000000] px-4 py-2.5 text-center text-xs font-medium text-white sm:left-auto sm:text-left lg:right-5 lg:bottom-5 lg:text-sm"
           >
             {toast}
           </motion.div>

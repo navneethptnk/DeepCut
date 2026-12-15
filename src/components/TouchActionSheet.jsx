@@ -43,12 +43,23 @@ export function TouchActionSheet({
         animate={{ y: 0 }}
         exit={{ y: '100%' }}
         transition={{ duration: 0.3, ease: EASE }}
+        drag="y"
+        dragConstraints={{ top: 0, bottom: 0 }}
+        dragElastic={{ top: 0, bottom: 0.45 }}
+        onDragEnd={(_event, info) => {
+          if (info.offset.y > 90 || info.velocity.y > 420) {
+            onClose()
+          }
+        }}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-label={`${item.title} actions`}
-        className="w-full max-w-xl border border-b-0 border-[#242424] bg-[#000000] pb-[env(safe-area-inset-bottom)]"
+        className="max-h-[88dvh] w-full max-w-xl overflow-y-auto overscroll-contain border border-b-0 border-[#242424] bg-[#000000] pb-[env(safe-area-inset-bottom)]"
       >
+        <div className="flex justify-center pt-2.5 pb-1" aria-hidden="true">
+          <span className="h-[2px] w-10 bg-[#2A2A2A]" />
+        </div>
         <div className="flex items-start gap-3.5 border-b border-[#1A1A1A] p-4">
           <CinemaImage
             src={item.posterUrl || item.backdropCardUrl}
