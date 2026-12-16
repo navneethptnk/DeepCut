@@ -27,6 +27,7 @@ import { CarouselRow } from './CarouselRow'
 import { CinemaImage } from './CinemaImage'
 import { PlaylistEditorModal } from './PlaylistEditorModal'
 import { ShareListModal } from './ShareListModal'
+import { useBackHandler } from '../hooks/useBackHandler'
 
 const EASE = [0.22, 1, 0.36, 1]
 const ALL_TITLES_PAGE_SIZE = 24
@@ -331,6 +332,20 @@ export function CategoriesView({
     setSelectedFranchise('')
     setVisibleGridCount(CATEGORY_GRID_PAGE_SIZE)
   }
+
+  useBackHandler(
+    browseMode === 'categories' && !startInCategories && !hasActiveCategoryFilters && !activePlaylistId,
+    () => setBrowseMode('all_titles'),
+    12
+  )
+  useBackHandler(
+    browseMode === 'categories' && hasActiveCategoryFilters,
+    clearAllCategoryFilters,
+    14
+  )
+  useBackHandler(Boolean(activePlaylistId), () => setActivePlaylistId(null), 16)
+  useBackHandler(Boolean(playlistEditorTarget), () => setPlaylistEditorTarget(null), 40)
+  useBackHandler(Boolean(shareListTarget), () => setShareListTarget(null), 40)
 
   const resetAllTitlesFilters = () => {
     setQuickFilter('all')

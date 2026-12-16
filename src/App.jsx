@@ -59,6 +59,12 @@ import { isIndustryCategory } from './utils/languages'
 import { isCrossMediaCorruptedUrl, isLikelyPortraitUrl } from './utils/mediaAspect'
 import { getRatingTier } from './utils/ratings'
 import { decodeShareToken, readShareItemFromUrl } from './utils/shareLink'
+import { useBackHandler } from './hooks/useBackHandler'
+import {
+  navigateToSectionHistory,
+  replaceHistoryUrlPreservingState,
+  subscribeRoutePop,
+} from './utils/backNavigation'
 
 const EASE = [0.22, 1, 0.36, 1]
 const PENDING_SHARE_STORAGE_KEY = 'deepcut.pending_share'
@@ -96,11 +102,18 @@ function stripAuthParamsFromUrl() {
   if (hasAuthParam) {
     search.delete('code')
     const nextSearch = search.toString()
-    window.history.replaceState(
-      {},
-      '',
-      `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}`
-    )
+    const nextPath =
+      window.location.pathname === '/s' && !search.has('share') ? '/' : window.location.pathname
+    replaceHistoryUrlPreservingState(`${nextPath}${nextSearch ? `?${nextSearch}` : ''}`)
+  } else if (
+    window.location.pathname === '/s' &&
+    !search.has('share') &&
+    !search.has('list') &&
+    !search.has('error') &&
+    !search.has('error_description')
+  ) {
+    const nextSearch = search.toString()
+    replaceHistoryUrlPreservingState(`/${nextSearch ? `?${nextSearch}` : ''}`)
   }
 }
 
@@ -378,18 +391,19 @@ export function App() {
   }, [userId, hydratedUserId, showToast])
 
   useEffect(() => {
-    const onPopState = () => {
-      setSection(getInitialSection())
+    return subscribeRoutePop(({ section: nextSection, fromLayerPop }) => {
+      setSection(nextSection)
       setSharedItem(readShareItemFromUrl())
       setSharedListSlug(readSharedListSlugFromUrl())
-      setActiveTab('all')
-      setSearchQuery('')
-      setHeroOverrideId(null)
-      setDetailState(null)
-      setTouchSheetItemId(null)
-    }
-    window.addEventListener('popstate', onPopState)
-    return () => window.removeEventListener('popstate', onPopState)
+      if (!fromLayerPop) {
+        setActiveTab('all')
+        setCategoriesInitialFocus(null)
+        setSearchQuery('')
+        setHeroOverrideId(null)
+        setDetailState(null)
+        setTouchSheetItemId(null)
+      }
+    })
   }, [])
 
   useEffect(() => {
@@ -403,7 +417,6 @@ export function App() {
     (nextSection) => {
       if (nextSection === section) return
       const targetPath = nextSection === 'games' ? '/games' : '/'
-      window.history.pushState({}, '', targetPath)
       setSection(nextSection)
       setActiveTab('all')
       setCategoriesInitialFocus(null)
@@ -412,6 +425,7 @@ export function App() {
       setHeroOverrideId(null)
       setDetailState(null)
       setTouchSheetItemId(null)
+      navigateToSectionHistory(nextSection, targetPath)
       window.scrollTo({ top: 0, behavior: 'smooth' })
     },
     [section]
@@ -917,9 +931,7 @@ export function App() {
       if (params.has('list')) {
         params.delete('list')
         const nextSearch = params.toString()
-        window.history.pushState(
-          {},
-          '',
+        replaceHistoryUrlPreservingState(
           `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}`
         )
       }
@@ -1401,14 +1413,11 @@ export function App() {
         window.sessionStorage.removeItem(PENDING_SHARE_STORAGE_KEY)
       } catch {}
       const params = new URLSearchParams(window.location.search)
-      if (params.has('share')) {
+      if (params.has('share') || window.location.pathname === '/s') {
         params.delete('share')
         const nextSearch = params.toString()
-        window.history.replaceState(
-          {},
-          '',
-          `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}`
-        )
+        const nextPath = window.location.pathname === '/s' ? '/' : window.location.pathname
+        replaceHistoryUrlPreservingState(`${nextPath}${nextSearch ? `?${nextSearch}` : ''}`)
       }
     }
   }, [])
@@ -1467,6 +1476,47 @@ export function App() {
       handleDismissShared()
     }, 650)
   }
+
+  const handleCloseRapidBackfill = useCallback(() => {
+    if (isRapidBackfillKickstart && userId) {
+      markRapidBackfillKickstartSeen(userId)
+    }
+    setIsRapidBackfillOpen(false)
+    setIsRapidBackfillKickstart(false)
+  }, [isRapidBackfillKickstart, userId])
+
+  const isAuthenticatedReady = Boolean(authSession && hydratedUserId === userId)
+
+  useBackHandler(
+    isAuthenticatedReady && !sharedListSlug && activeTab !== 'all',
+    () => {
+      setActiveTab('all')
+      setCategoriesInitialFocus(null)
+      setHeroOverrideId(null)
+    },
+    10
+  )
+  useBackHandler(isAuthenticatedReady && Boolean(addState), () => setAddState(null), 30)
+  useBackHandler(isAuthenticatedReady && settingsOpen, () => setSettingsOpen(false), 30)
+  useBackHandler(isAuthenticatedReady && isRapidBackfillOpen, handleCloseRapidBackfill, 30)
+  useBackHandler(
+    isAuthenticatedReady && Boolean(activeTouchSheetItem),
+    () => setTouchSheetItemId(null),
+    40
+  )
+  useBackHandler(
+    isAuthenticatedReady && Boolean(activeDetailItem),
+    () => setDetailState(null),
+    40
+  )
+  useBackHandler(isAuthenticatedReady && onboardingOpen, () => setOnboardingOpen(false), 50)
+  useBackHandler(isAuthenticatedReady && Boolean(shareSheetItem), () => setShareSheetItem(null), 60)
+  useBackHandler(
+    Boolean(sharedItem && (Boolean(authSession) || !hideSharedForAuth)),
+    handleDismissShared,
+    70
+  )
+  useBackHandler(Boolean(sharedListSlug), handleExitSharedList, 80)
 
   if (sharedListSlug) {
     return (
@@ -1904,13 +1954,7 @@ export function App() {
             onOpenSavedDetails={(savedItem, targetSection) =>
               handleOpenDetails(savedItem, true, targetSection)
             }
-            onClose={() => {
-              if (isRapidBackfillKickstart && userId) {
-                markRapidBackfillKickstartSeen(userId)
-              }
-              setIsRapidBackfillOpen(false)
-              setIsRapidBackfillKickstart(false)
-            }}
+            onClose={handleCloseRapidBackfill}
           />
         )}
       </AnimatePresence>

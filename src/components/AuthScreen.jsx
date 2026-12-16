@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { AlertCircle, CheckCircle2, Lock, Mail } from 'lucide-react'
 import { isSupabaseConfigured, supabase } from '../services/supabaseClient'
+import { replaceHistoryUrlPreservingState } from '../utils/backNavigation'
 import { DeepCutLoader } from './DeepCutLoader'
 
 const EASE = [0.22, 1, 0.36, 1]
@@ -44,7 +45,7 @@ function readOAuthErrorFromUrl() {
     hashParams.get('error')
 
   if (errDesc) {
-    window.history.replaceState({}, '', window.location.pathname)
+    replaceHistoryUrlPreservingState(window.location.pathname)
     return decodeURIComponent(errDesc.replace(/\+/g, ' '))
   }
   return ''

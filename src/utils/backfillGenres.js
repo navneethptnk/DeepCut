@@ -71,7 +71,7 @@ export const BACKFILL_GENRES = [
   },
 ]
 
-export const BACKFILL_GENRE_MAP = Object.fromEntries(
+const BACKFILL_GENRE_MAP = Object.fromEntries(
   BACKFILL_GENRES.map((genre) => [genre.id, genre])
 )
 
@@ -97,7 +97,7 @@ const ALIAS_TO_SLUG = {
 /**
  * Normalizes a genre slug or display label into a canonical Backfill genre slug.
  */
-export function normalizeBackfillGenreSlug(input) {
+function normalizeBackfillGenreSlug(input) {
   if (!input || typeof input !== 'string') return ''
   const key = input.trim().toLowerCase()
   return ALIAS_TO_SLUG[key] || ''

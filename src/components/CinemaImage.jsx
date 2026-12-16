@@ -55,6 +55,7 @@ function CinemaImageContent({
         alt={alt || ''}
         loading={priority ? 'eager' : 'lazy'}
         fetchPriority={priority ? 'high' : 'auto'}
+        referrerPolicy="no-referrer"
         decoding="async"
         draggable={false}
         onLoad={(e) => handleLoaded(e.currentTarget)}

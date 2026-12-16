@@ -705,7 +705,7 @@ function generateShortSlug(length = 9) {
  * Strictly strips all personal notes, watch dates, tags, overview, cast, flags,
  * and user identity before publishing a public list snapshot.
  */
-export function sanitizeItemsForListShare(items) {
+function sanitizeItemsForListShare(items) {
   if (!Array.isArray(items)) return []
   return items.map((item) => ({
     title: String(item?.title || 'Untitled'),

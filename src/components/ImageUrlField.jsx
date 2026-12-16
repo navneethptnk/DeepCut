@@ -1,6 +1,11 @@
-import { useState } from 'react'
-import { AlertTriangle, Check, X } from 'lucide-react'
-import { isValidHttpUrl } from '../utils/url'
+import { useEffect, useState } from 'react'
+import { AlertTriangle, Check, Loader2, X } from 'lucide-react'
+import {
+  isResolvableExternalPageUrl,
+  isValidHttpUrl,
+  normalizeImageInputUrl,
+  resolveExternalImageUrl,
+} from '../utils/url'
 
 function LiveUrlPreview({ url, aspect, alt }) {
   const [status, setStatus] = useState('loading')
@@ -21,6 +26,7 @@ function LiveUrlPreview({ url, aspect, alt }) {
           <img
             src={url}
             alt={alt || 'Artwork preview'}
+            referrerPolicy="no-referrer"
             onLoad={() => setStatus('loaded')}
             onError={() => setStatus('error')}
             className={`h-full w-full object-cover object-center transition-opacity duration-150 ${
@@ -41,7 +47,10 @@ function LiveUrlPreview({ url, aspect, alt }) {
         {status === 'error' ? (
           <p className="flex items-start gap-1.5 border border-[#FF2A2A]/60 bg-[#140505] px-2.5 py-2 text-xs leading-snug text-[#FF8A8A]">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#FF2A2A]" />
-            <span>Image could not be loaded — check the link or try another image URL</span>
+            <span>
+              Could not load image from this URL. Try copying the direct image link or Wikipedia
+              page/file URL.
+            </span>
           </p>
         ) : status === 'loaded' ? (
           <p className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400">
@@ -61,14 +70,57 @@ export function ImageUrlField({
   label,
   value,
   onChange,
-  placeholder = 'https://...',
+  placeholder = 'https://upload.wikimedia.org/... or Wikipedia link',
   aspect = 'poster',
   previewAlt = 'Artwork preview',
   hint = '',
 }) {
+  const [resolveState, setResolveState] = useState({ forUrl: '', failed: false })
+  const [resolvedForUrl, setResolvedForUrl] = useState('')
+
   const trimmed = String(value || '').trim()
+  const normalized = normalizeImageInputUrl(trimmed)
   const hasValue = trimmed.length > 0
   const isSyntaxValid = hasValue && isValidHttpUrl(trimmed)
+  const needsPageResolve = isSyntaxValid && isResolvableExternalPageUrl(normalized)
+  const isResolving = needsPageResolve && resolveState.forUrl !== normalized
+  const resolveFailed =
+    needsPageResolve && resolveState.forUrl === normalized && resolveState.failed
+
+  useEffect(() => {
+    if (!isSyntaxValid) return undefined
+
+    if (normalized && normalized !== trimmed && !needsPageResolve) {
+      const timer = window.setTimeout(() => {
+        onChange(normalized)
+      }, 0)
+      return () => window.clearTimeout(timer)
+    }
+
+    if (!needsPageResolve || resolveState.forUrl === normalized) return undefined
+
+    let active = true
+    const timer = window.setTimeout(async () => {
+      try {
+        const directUrl = await resolveExternalImageUrl(normalized)
+        if (!active) return
+        if (directUrl && directUrl !== normalized && !isResolvableExternalPageUrl(directUrl)) {
+          setResolvedForUrl(directUrl)
+          setResolveState({ forUrl: directUrl, failed: false })
+          onChange(directUrl)
+        } else {
+          setResolveState({ forUrl: normalized, failed: true })
+        }
+      } catch {
+        if (active) setResolveState({ forUrl: normalized, failed: true })
+      }
+    }, 180)
+
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [trimmed, normalized, isSyntaxValid, needsPageResolve, resolveState.forUrl, onChange])
 
   return (
     <div>
@@ -78,9 +130,16 @@ export function ImageUrlField({
       <div className="flex items-stretch gap-2">
         <input
           id={id}
-          type="url"
+          type="text"
+          inputMode="url"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
           value={value}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(e) => {
+            setResolvedForUrl('')
+            onChange(e.target.value)
+          }}
           placeholder={placeholder}
           className={`min-w-0 flex-1 border bg-[#000000] px-3 py-2 text-base text-white placeholder-[#555555] focus:outline-none sm:text-sm ${
             hasValue && !isSyntaxValid
@@ -91,7 +150,11 @@ export function ImageUrlField({
         {value && (
           <button
             type="button"
-            onClick={() => onChange('')}
+            onClick={() => {
+              setResolvedForUrl('')
+              setResolveState({ forUrl: '', failed: false })
+              onChange('')
+            }}
             aria-label={`Clear ${label}`}
             className="inline-flex shrink-0 items-center gap-1 border border-[#242424] bg-[#000000] px-3 text-xs font-medium text-[#B3B3B3] transition-colors hover:border-[#FF2A2A] hover:text-white"
           >
@@ -106,11 +169,40 @@ export function ImageUrlField({
       {hasValue && !isSyntaxValid && (
         <p className="mt-1.5 flex items-center gap-1.5 border border-[#FF2A2A]/60 bg-[#140505] px-2.5 py-1.5 text-xs text-[#FF8A8A]">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#FF2A2A]" />
-          <span>URL must start with http:// or https://</span>
+          <span>Enter a valid http:// or https:// image or Wikipedia link</span>
         </p>
       )}
 
-      {isSyntaxValid && <LiveUrlPreview key={trimmed} url={trimmed} aspect={aspect} alt={previewAlt} />}
+      {isResolving && (
+        <p className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-[#A3A3A3]">
+          <Loader2 className="h-3 w-3 animate-spin text-[#FF2A2A]" />
+          <span>Resolving direct poster image…</span>
+        </p>
+      )}
+
+      {resolveFailed && !isResolving && (
+        <p className="mt-1.5 flex items-start gap-1.5 border border-[#FF2A2A]/60 bg-[#140505] px-2.5 py-2 text-xs leading-snug text-[#FF8A8A]">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#FF2A2A]" />
+          <span>
+            No poster image found on that page — open the poster image and copy its direct link.
+          </span>
+        </p>
+      )}
+
+      {resolvedForUrl === normalized && normalized && !isResolving && (
+        <p className="mt-1.5 text-[11px] text-[#888888]">
+          Extracted direct image URL automatically.
+        </p>
+      )}
+
+      {isSyntaxValid && !isResolving && !needsPageResolve && (
+        <LiveUrlPreview
+          key={normalized}
+          url={normalized}
+          aspect={aspect}
+          alt={previewAlt}
+        />
+      )}
     </div>
   )
 }

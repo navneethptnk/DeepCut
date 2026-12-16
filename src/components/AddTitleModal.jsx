@@ -21,7 +21,12 @@ import { enrichGameMetadata, fetchGameDetails, searchGames } from '../services/g
 import { enrichTitleMetadata, fetchTitleDetails, searchTitles } from '../services/mediaApi'
 import { LANGUAGE_OPTIONS } from '../utils/languages'
 import { RATING_TIERS } from '../utils/ratings'
-import { createManualClientId, isValidHttpUrl } from '../utils/url'
+import {
+  createManualClientId,
+  isResolvableExternalPageUrl,
+  isValidHttpUrl,
+  resolveExternalImageUrl,
+} from '../utils/url'
 import { parseVoiceFillTranscript } from '../utils/voiceParser'
 import { CinemaImage } from './CinemaImage'
 import { DeepCutLoader } from './DeepCutLoader'
@@ -470,7 +475,7 @@ export function AddTitleModal({
     }
   }
 
-  const handleSubmitManual = (e) => {
+  const handleSubmitManual = async (e) => {
     e.preventDefault()
     if (savingEntry) return
 
@@ -494,13 +499,13 @@ export function AddTitleModal({
 
     const trimmedPoster = manualPosterUrl.trim()
     if (trimmedPoster && !isValidHttpUrl(trimmedPoster)) {
-      setManualError('Poster URL must start with http:// or https://.')
+      setManualError('Poster URL must be a valid http:// or https:// image or Wikipedia link.')
       return
     }
 
     const trimmedBackdrop = manualBackdropUrl.trim()
     if (trimmedBackdrop && !isValidHttpUrl(trimmedBackdrop)) {
-      setManualError('Backdrop URL must start with http:// or https://.')
+      setManualError('Backdrop URL must be a valid http:// or https:// image or Wikipedia link.')
       return
     }
 
@@ -511,56 +516,75 @@ export function AddTitleModal({
 
     setSavingEntry(true)
 
-    const parsedGenres = parseCommaList(manualGenres)
-    if (!isGames && manualIsAnime && !parsedGenres.some((g) => g.toLowerCase() === 'anime')) {
-      parsedGenres.unshift('Anime')
+    try {
+      let resolvedPoster = trimmedPoster ? await resolveExternalImageUrl(trimmedPoster) : ''
+      if (resolvedPoster && isResolvableExternalPageUrl(resolvedPoster)) {
+        setManualError(
+          'Could not extract an image from that Wikipedia link — open the poster image and copy its image address.'
+        )
+        return
+      }
+
+      let resolvedBackdrop = trimmedBackdrop ? await resolveExternalImageUrl(trimmedBackdrop) : ''
+      if (resolvedBackdrop && isResolvableExternalPageUrl(resolvedBackdrop)) {
+        setManualError(
+          'Could not extract a backdrop image from that Wikipedia link — open the image and copy its address.'
+        )
+        return
+      }
+
+      const parsedGenres = parseCommaList(manualGenres)
+      if (!isGames && manualIsAnime && !parsedGenres.some((g) => g.toLowerCase() === 'anime')) {
+        parsedGenres.unshift('Anime')
+      }
+
+      const parsedCast = parseCommaList(manualCast)
+      const pendingTag = tagInput.trim()
+      const finalTags =
+        pendingTag && !customTags.some((t) => t.toLowerCase() === pendingTag.toLowerCase())
+          ? [...customTags, pendingTag]
+          : customTags
+
+      const poster = resolvedPoster || null
+      const backdrop = resolvedBackdrop || poster || null
+
+      const draft = {
+        id: createManualClientId(section),
+        source: 'manual',
+        externalId: '',
+        mediaType: isGames ? 'game' : manualType,
+        originalLanguage: isGames ? '' : manualLanguage,
+        title: trimmedTitle,
+        releaseYear: trimmedYear,
+        certification: manualCert.trim().toUpperCase(),
+        runtimeDisplay: manualRuntime.trim(),
+        platforms: isGames ? manualPlatforms : [],
+        genres: parsedGenres,
+        cast: parsedCast,
+        overview: manualOverview.trim(),
+        tmdbRating: null,
+        ratingTier: saveToBucket ? 'go_for_it' : ratingTier,
+        posterUrl: poster,
+        backdropCardUrl: backdrop,
+        backdropHeroUrl: backdrop,
+        memoryNote: memoryNote.trim(),
+        customTags: finalTags,
+        dateWatched,
+        isFavorite,
+        isPinnedHero: saveToBucket ? false : isPinnedHero,
+        addedAt: Date.now(),
+      }
+
+      if (saveToBucket && onSaveBucketList) {
+        onSaveBucketList(draft)
+      } else {
+        onSaveTitle(draft)
+      }
+
+      handleRequestClose()
+    } finally {
+      setSavingEntry(false)
     }
-
-    const parsedCast = parseCommaList(manualCast)
-    const pendingTag = tagInput.trim()
-    const finalTags =
-      pendingTag && !customTags.some((t) => t.toLowerCase() === pendingTag.toLowerCase())
-        ? [...customTags, pendingTag]
-        : customTags
-
-    const poster = trimmedPoster || null
-    const backdrop = trimmedBackdrop || poster || null
-
-    const draft = {
-      id: createManualClientId(section),
-      source: 'manual',
-      externalId: '',
-      mediaType: isGames ? 'game' : manualType,
-      originalLanguage: isGames ? '' : manualLanguage,
-      title: trimmedTitle,
-      releaseYear: trimmedYear,
-      certification: manualCert.trim().toUpperCase(),
-      runtimeDisplay: manualRuntime.trim(),
-      platforms: isGames ? manualPlatforms : [],
-      genres: parsedGenres,
-      cast: parsedCast,
-      overview: manualOverview.trim(),
-      tmdbRating: null,
-      ratingTier: saveToBucket ? 'go_for_it' : ratingTier,
-      posterUrl: poster,
-      backdropCardUrl: backdrop,
-      backdropHeroUrl: backdrop,
-      memoryNote: memoryNote.trim(),
-      customTags: finalTags,
-      dateWatched,
-      isFavorite,
-      isPinnedHero: saveToBucket ? false : isPinnedHero,
-      addedAt: Date.now(),
-    }
-
-    if (saveToBucket && onSaveBucketList) {
-      onSaveBucketList(draft)
-    } else {
-      onSaveTitle(draft)
-    }
-
-    setSavingEntry(false)
-    handleRequestClose()
   }
 
   const renderLoggingFields = ({ allowVoiceNote = false } = {}) => (
@@ -1266,7 +1290,7 @@ export function AddTitleModal({
                     }}
                     aspect="poster"
                     previewAlt={manualTitle || 'Poster preview'}
-                    hint="Paste any image link (https://...). If no backdrop is added, this poster is also used cleanly for cards."
+                    hint="Paste any direct image link or a Wikipedia poster/article URL — DeepCut links to it externally without using backend storage."
                   />
 
                   <button

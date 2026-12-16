@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { ArrowLeft, Gamepad2, Plus, Search, Settings, X } from 'lucide-react'
+import { useBackHandler } from '../hooks/useBackHandler'
 
 const CINEMA_TABS = [
   { id: 'all', label: 'All' },
@@ -65,6 +66,16 @@ export function Navbar({
   }, [searchOpen])
 
   const showInput = searchOpen || searchQuery.length > 0
+
+  useBackHandler(
+    showInput,
+    () => {
+      onSearchChange('')
+      setSearchOpen(false)
+      inputRef.current?.blur()
+    },
+    20
+  )
 
   return (
     <header

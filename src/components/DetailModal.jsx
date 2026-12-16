@@ -20,7 +20,11 @@ import {
 } from 'lucide-react'
 import { deriveItemCategories } from '../utils/categorizer'
 import { buildOrderedArtworkSources } from '../utils/mediaAspect'
-import { isValidHttpUrl } from '../utils/url'
+import {
+  isResolvableExternalPageUrl,
+  isValidHttpUrl,
+  resolveExternalImageUrl,
+} from '../utils/url'
 import { CinemaImage } from './CinemaImage'
 import { DeepCutLoader } from './DeepCutLoader'
 import { ImageUrlField } from './ImageUrlField'
@@ -184,19 +188,35 @@ export function DetailModal({
     setTagInput('')
   }
 
-  const handleSaveDetails = (e) => {
+  const handleSaveDetails = async (e) => {
     e.preventDefault()
     setDetailsError('')
 
-    const nextPosterInput = posterUrlInput.trim()
-    const nextBackdropInput = backdropUrlInput.trim()
+    const rawPosterInput = posterUrlInput.trim()
+    const rawBackdropInput = backdropUrlInput.trim()
 
-    if (nextPosterInput && !isValidHttpUrl(nextPosterInput)) {
-      setDetailsError('Vertical Poster URL must start with http:// or https://.')
+    if (rawPosterInput && !isValidHttpUrl(rawPosterInput)) {
+      setDetailsError('Vertical Poster URL must be a valid http:// or https:// image or Wikipedia link.')
       return
     }
-    if (nextBackdropInput && !isValidHttpUrl(nextBackdropInput)) {
-      setDetailsError('Horizontal Backdrop URL must start with http:// or https://.')
+    if (rawBackdropInput && !isValidHttpUrl(rawBackdropInput)) {
+      setDetailsError('Horizontal Backdrop URL must be a valid http:// or https:// image or Wikipedia link.')
+      return
+    }
+
+    const nextPosterInput = rawPosterInput ? await resolveExternalImageUrl(rawPosterInput) : ''
+    if (nextPosterInput && isResolvableExternalPageUrl(nextPosterInput)) {
+      setDetailsError(
+        'Could not extract an image from that Wikipedia link — open the poster image and copy its address.'
+      )
+      return
+    }
+
+    const nextBackdropInput = rawBackdropInput ? await resolveExternalImageUrl(rawBackdropInput) : ''
+    if (nextBackdropInput && isResolvableExternalPageUrl(nextBackdropInput)) {
+      setDetailsError(
+        'Could not extract a backdrop image from that Wikipedia link — open the image and copy its address.'
+      )
       return
     }
 
