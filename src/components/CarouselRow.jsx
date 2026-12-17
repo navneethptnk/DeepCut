@@ -51,7 +51,7 @@ export function CarouselRow({
     syncScrollMetrics()
     window.addEventListener('resize', syncScrollMetrics)
     return () => window.removeEventListener('resize', syncScrollMetrics)
-  }, [visibleItems.length, syncScrollMetrics])
+  }, [visibleItems.length, hasOverflow, syncScrollMetrics])
 
   const scrollByDirection = (direction) => {
     const el = scrollerRef.current
@@ -123,37 +123,49 @@ export function CarouselRow({
 
           {pageCount > 1 && (
             <div className="hidden items-center gap-1 sm:flex" aria-hidden="true">
-              {Array.from({ length: Math.min(pageCount, 8) }).map((_, idx) => (
-                <span
-                  key={idx}
-                  className={`h-[2px] w-4 transition-colors duration-300 ${
-                    idx === activePage ? 'bg-[#FF2A2A]' : 'bg-[#262626]'
-                  }`}
-                />
-              ))}
+              {(() => {
+                const indicatorCount = Math.min(pageCount, 8)
+                const mappedActive =
+                  pageCount <= 8
+                    ? activePage
+                    : Math.min(
+                        indicatorCount - 1,
+                        Math.round((activePage / Math.max(1, pageCount - 1)) * (indicatorCount - 1))
+                      )
+                return Array.from({ length: indicatorCount }).map((_, idx) => (
+                  <span
+                    key={idx}
+                    className={`h-[2px] w-4 transition-colors duration-300 ${
+                      idx === mappedActive ? 'bg-[#FF2A2A]' : 'bg-[#262626]'
+                    }`}
+                  />
+                ))
+              })()}
             </div>
           )}
 
-          <div className="hidden items-center gap-1 md:flex">
-            <button
-              type="button"
-              disabled={!canScrollLeft}
-              onClick={() => scrollByDirection(-1)}
-              aria-label={`Scroll ${title} left`}
-              className="flex h-7 w-7 items-center justify-center border border-[#1A1A1A] bg-[#000000] text-white transition-colors duration-200 hover:border-[#FF2A2A] disabled:opacity-30"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              disabled={!canScrollRight}
-              onClick={() => scrollByDirection(1)}
-              aria-label={`Scroll ${title} right`}
-              className="flex h-7 w-7 items-center justify-center border border-[#1A1A1A] bg-[#000000] text-white transition-colors duration-200 hover:border-[#FF2A2A] disabled:opacity-30"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          </div>
+          {(canScrollLeft || canScrollRight) && (
+            <div className="hidden items-center gap-1 md:flex">
+              <button
+                type="button"
+                disabled={!canScrollLeft}
+                onClick={() => scrollByDirection(-1)}
+                aria-label={`Scroll ${title} left`}
+                className="flex h-7 w-7 items-center justify-center border border-[#1A1A1A] bg-[#000000] text-white transition-colors duration-200 hover:border-[#FF2A2A] disabled:opacity-30"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                disabled={!canScrollRight}
+                onClick={() => scrollByDirection(1)}
+                aria-label={`Scroll ${title} right`}
+                className="flex h-7 w-7 items-center justify-center border border-[#1A1A1A] bg-[#000000] text-white transition-colors duration-200 hover:border-[#FF2A2A] disabled:opacity-30"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -161,7 +173,9 @@ export function CarouselRow({
         <div
           ref={scrollerRef}
           onScroll={syncScrollMetrics}
-          className="no-scrollbar flex snap-x snap-proximity gap-3 overflow-x-auto overscroll-x-contain px-4 pt-3 pb-2 scroll-pl-4 sm:px-8 sm:scroll-pl-8 md:pb-44 md:-mb-44 lg:px-12 lg:scroll-pl-12"
+          className={`no-scrollbar flex snap-x snap-proximity gap-3 overflow-x-auto overscroll-x-contain px-4 pt-3 pb-2 scroll-pl-4 sm:px-8 sm:scroll-pl-8 lg:px-12 lg:scroll-pl-12 ${
+            cardExpanded ? 'md:pb-44 md:-mb-44' : ''
+          }`}
         >
           {visibleItems.map((item) => (
             <ArchiveCard

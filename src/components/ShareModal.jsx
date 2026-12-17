@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
   Check,
@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import { getRatingTier } from '../utils/ratings'
 import { buildOrderedArtworkSources } from '../utils/mediaAspect'
+import { acquireBodyScrollLock } from '../utils/bodyScrollLock'
 import { generateShareCardBlob } from '../utils/shareCardImage'
 import {
   buildShareTargets,
@@ -31,14 +32,32 @@ const EASE = [0.22, 1, 0.36, 1]
 export function ShareModal({ item, onClose, onToast }) {
   const [copiedMode, setCopiedMode] = useState(null)
   const [cardBusy, setCardBusy] = useState('')
+  const [includeNote, setIncludeNote] = useState(false)
+  const copyTimeoutRef = useRef(null)
+  const preparedCardRef = useRef(null)
 
-  const targets = useMemo(() => buildShareTargets(item), [item])
+  const hasPersonalNote = Boolean(item.memoryNote?.trim())
+  const targets = useMemo(
+    () => buildShareTargets(item, { includeNote }),
+    [item, includeNote]
+  )
+  const posterSources = useMemo(
+    () =>
+      buildOrderedArtworkSources(
+        [item.posterUrl, item.backdropCardUrl],
+        'poster',
+        item.mediaType === 'game' ? 'games' : 'cinema',
+        item
+      ),
+    [item]
+  )
   const tier = getRatingTier(item.ratingTier)
   const nativeSupported = canUseNativeShare()
   const typeLabel =
     item.mediaType === 'game' ? 'Game' : item.mediaType === 'tv' ? 'Series' : 'Film'
 
   useEffect(() => {
+    const releaseScrollLock = acquireBodyScrollLock()
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
         e.stopImmediatePropagation()
@@ -48,17 +67,29 @@ export function ShareModal({ item, onClose, onToast }) {
     window.addEventListener('keydown', onKeyDown, true)
     return () => {
       window.removeEventListener('keydown', onKeyDown, true)
+      releaseScrollLock()
+      if (copyTimeoutRef.current) {
+        window.clearTimeout(copyTimeoutRef.current)
+      }
     }
   }, [onClose])
+
+  const scheduleCopiedReset = (mode) => {
+    if (copyTimeoutRef.current) {
+      window.clearTimeout(copyTimeoutRef.current)
+    }
+    copyTimeoutRef.current = window.setTimeout(() => {
+      setCopiedMode((current) => (current === mode ? null : current))
+      copyTimeoutRef.current = null
+    }, 1800)
+  }
 
   const handleCopy = async (mode, value, toastMessage) => {
     try {
       await copyShareText(value)
       setCopiedMode(mode)
       onToast?.(toastMessage)
-      window.setTimeout(() => {
-        setCopiedMode((current) => (current === mode ? null : current))
-      }, 1800)
+      scheduleCopiedReset(mode)
     } catch {
       onToast?.('Could not copy to clipboard.')
     }
@@ -74,7 +105,7 @@ export function ShareModal({ item, onClose, onToast }) {
     window.open(targets.geminiUrl, '_blank', 'noopener,noreferrer')
   }
 
-  const buildCardFile = async () => {
+  const buildCardFile = useCallback(async () => {
     const blob = await generateShareCardBlob(item)
     const slug = String(item.title || 'deepcut')
       .toLowerCase()
@@ -85,20 +116,43 @@ export function ShareModal({ item, onClose, onToast }) {
       fileName: `deepcut-${slug || 'card'}.png`,
       file: new File([blob], `deepcut-${slug || 'card'}.png`, { type: 'image/png' }),
     }
+  }, [item])
+
+  useEffect(() => {
+    let cancelled = false
+    preparedCardRef.current = null
+    if (!nativeSupported) return undefined
+
+    buildCardFile()
+      .then((built) => {
+        if (!cancelled) {
+          preparedCardRef.current = built
+        }
+      })
+      .catch(() => {})
+
+    return () => {
+      cancelled = true
+    }
+  }, [buildCardFile, nativeSupported])
+
+  const saveCardBlob = (blob, fileName) => {
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = fileName
+    link.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    onToast?.(`Saved share card for "${item.title}".`)
   }
 
   const handleDownloadCard = async () => {
     if (cardBusy) return
     setCardBusy('download')
     try {
-      const { blob, fileName } = await buildCardFile()
-      const url = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = url
-      link.download = fileName
-      link.click()
-      URL.revokeObjectURL(url)
-      onToast?.(`Saved share card for "${item.title}".`)
+      const built = preparedCardRef.current || (await buildCardFile())
+      preparedCardRef.current = built
+      saveCardBlob(built.blob, built.fileName)
     } catch {
       onToast?.('Could not generate share card image.')
     } finally {
@@ -110,16 +164,15 @@ export function ShareModal({ item, onClose, onToast }) {
     if (cardBusy) return
     setCardBusy('copy-image')
     try {
-      const { blob } = await buildCardFile()
+      const built = preparedCardRef.current || (await buildCardFile())
+      preparedCardRef.current = built
       if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
-        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': built.blob })])
         setCopiedMode('card')
         onToast?.('Copied poster card image — paste directly into WhatsApp.')
-        window.setTimeout(() => {
-          setCopiedMode((current) => (current === 'card' ? null : current))
-        }, 1800)
+        scheduleCopiedReset('card')
       } else {
-        await handleDownloadCard()
+        saveCardBlob(built.blob, built.fileName)
       }
     } catch {
       onToast?.('Image clipboard blocked — use Save Card instead.')
@@ -132,8 +185,9 @@ export function ShareModal({ item, onClose, onToast }) {
     if (cardBusy) return
     setCardBusy('native')
     try {
-      const { file } = await buildCardFile().catch(() => ({ file: null }))
-      const result = await triggerNativeShare(item, file)
+      // Reuse prebuilt card file so navigator.share keeps transient user activation on iOS/mobile Safari.
+      const cardFile = preparedCardRef.current?.file || null
+      const result = await triggerNativeShare(item, cardFile, { includeNote })
       if (result.method === 'native') {
         onToast?.(`Shared "${item.title}".`)
         onClose()
@@ -240,15 +294,8 @@ export function ShareModal({ item, onClose, onToast }) {
             <div className="flex gap-3.5 p-3.5">
               <div className="aspect-[2/3] w-20 shrink-0 overflow-hidden border border-[#1A1A1A]">
                 <CinemaImage
-                  src={
-                    buildOrderedArtworkSources(
-                      [item.posterUrl, item.backdropCardUrl],
-                      'poster',
-                      item.mediaType === 'game' ? 'games' : 'cinema',
-                      item
-                    )[0] || null
-                  }
-                  fallbackSrc={item.backdropCardUrl}
+                  src={posterSources[0] || null}
+                  fallbackSrc={posterSources.slice(1)}
                   alt={item.title}
                   expectedOrientation="portrait"
                   className="h-full w-full"
@@ -279,9 +326,22 @@ export function ShareModal({ item, onClose, onToast }) {
           </div>
 
           <div className="border border-[#1A1A1A] bg-[#000000] p-3">
-            <p className="mb-1 font-mono text-[10px] tracking-wider text-[#666666] uppercase">
-              WhatsApp Message Preview
-            </p>
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <p className="font-mono text-[10px] tracking-wider text-[#666666] uppercase">
+                WhatsApp Message Preview
+              </p>
+              {hasPersonalNote && (
+                <label className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-[10px] text-[#AAAAAA] select-none">
+                  <input
+                    type="checkbox"
+                    checked={includeNote}
+                    onChange={(e) => setIncludeNote(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-[#FF2A2A]"
+                  />
+                  <span>Include personal note</span>
+                </label>
+              )}
+            </div>
             <p className="line-clamp-4 whitespace-pre-line text-xs leading-relaxed text-[#CCCCCC]">
               {targets.shareText}
             </p>

@@ -157,6 +157,78 @@ const RAWG_FILTER_PARAMS = {
   Indie: { genres: 'indie', ordering: '-added' },
 }
 
+const STEAM_SEARCH_STREAMS = {
+  'For You': [
+    { filter: 'topsellers', genres: ['Action', 'Adventure'] },
+    { filter: '', genres: ['Action', 'Adventure'] },
+  ],
+  'All-Time Hits': [
+    { filter: 'topsellers', genres: ['Action', 'Adventure'] },
+    { filter: '', genres: ['Action', 'Adventure'] },
+  ],
+  'Open World': [
+    { tags: '1695', filter: 'topsellers', genres: ['Open World'] },
+    { tags: '1695', filter: '', genres: ['Open World'] },
+  ],
+  'RPG & Soulslike': [
+    { tags: '29482', filter: 'topsellers', genres: ['Soulslike', 'RPG'] },
+    { tags: '122', filter: 'topsellers', genres: ['RPG'] },
+    { tags: '122', filter: '', genres: ['RPG'] },
+    { tags: '29482', filter: '', genres: ['Soulslike', 'RPG'] },
+  ],
+  'Story-Driven': [
+    { tags: '1742', filter: 'topsellers', genres: ['Story-Driven', 'Adventure'] },
+    { tags: '1742', filter: '', genres: ['Story-Driven', 'Adventure'] },
+  ],
+  'Action & FPS': [
+    { tags: '1663', filter: 'topsellers', genres: ['FPS', 'Action'] },
+    { tags: '19', filter: 'topsellers', genres: ['Action'] },
+    { tags: '1774', filter: '', genres: ['Shooter', 'Action'] },
+    { tags: '19', filter: '', genres: ['Action'] },
+  ],
+  Indie: [
+    { tags: '492', filter: 'topsellers', genres: ['Indie'] },
+    { tags: '492', filter: '', genres: ['Indie'] },
+  ],
+}
+
+const WIKIDATA_GAME_GENRE_QIDS = {
+  Q744038: 'RPG',
+  Q1422746: 'Action RPG',
+  Q270948: 'Action',
+  Q185029: 'FPS',
+  Q867123: 'Open World',
+  Q1547435: 'Survival Horror',
+  Q319221: 'Adventure',
+  Q828322: 'Platformer',
+  Q1145760: 'Stealth',
+  Q1289751: 'Strategy',
+  Q860750: 'Racing',
+  Q1165359: 'Fighting',
+  Q4393107: 'Soulslike',
+  Q1062003: 'Metroidvania',
+  Q432100: 'Shooter',
+}
+
+const WIKIDATA_GAME_PLATFORM_QIDS = {
+  Q1406: 'PC',
+  Q63184502: 'PS5',
+  Q5014725: 'PS4',
+  Q98973368: 'Xbox Series X|S',
+  Q13361286: 'Xbox One',
+  Q19610114: 'Switch',
+  Q48263: 'Xbox 360',
+  Q10683: 'PS3',
+}
+
+const WIKIDATA_GAME_FILTER_STATEMENTS = {
+  'For You': '',
+  'All-Time Hits': '',
+  'RPG & Soulslike': 'haswbstatement:P136=Q744038|P136=Q1422746|P136=Q4393107|P136=Q1529437',
+  'Story-Driven': 'haswbstatement:P136=Q319221|P136=Q1547435|P136=Q744038',
+  'Action & FPS': 'haswbstatement:P136=Q270948|P136=Q185029|P136=Q432100|P136=Q188473',
+}
+
 const STEAM_FILTER_QUERIES = {
   'For You': [
     'action adventure',
@@ -190,7 +262,7 @@ const STEAM_FILTER_QUERIES = {
 }
 
 const STEAM_BACKFILL_EXCLUDE_RE =
-  /\b(demo|soundtrack|ost|artbook|season\s+pass|character\s+pass|dlc|expansion\s+pass|upgrade\s+pack|playtest|dedicated\s+server|benchmark|sdk)\b/i
+  /\b(demo|soundtrack|ost|artbook|season\s+pass|character\s+pass|dlc|expansion\s+pass|upgrade\s+pack|playtest|dedicated\s+server|benchmark|sdk|wallpaper|pack|bundle)\b/i
 
 const TASTE_DELTAS = {
   perfect: 3,
@@ -202,6 +274,7 @@ const TASTE_DELTAS = {
 
 let inMemoryPosterCache = null
 const wikidataQueryCache = new Map()
+const steamArtProbeCache = new Map()
 
 function safeStorageGet(key) {
   try {
@@ -598,6 +671,7 @@ function mapAniListItem(entry) {
 
 function mapSteamGame(appId, title, extra = {}) {
   const verticalArt = `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/library_600x900_2x.jpg`
+  const verticalArt1x = `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/library_600x900.jpg`
   const landscapeArt = `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/capsule_616x353.jpg`
   const headerFallback = `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg`
   const heroArt = `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/library_hero.jpg`
@@ -613,10 +687,290 @@ function mapSteamGame(appId, title, extra = {}) {
     genres: extra.genres || ['Action'],
     overview: extra.overview || '',
     posterUrl: verticalArt,
-    fallbackPosterUrl: landscapeArt,
+    fallbackPosterUrl: extra.thumbUrl || verticalArt1x || landscapeArt,
     backdropCardUrl: landscapeArt,
     backdropHeroUrl: heroArt || headerFallback,
+    thumbFallback: extra.thumbUrl || null,
     popularity: extra.popularity || 80,
+  }
+}
+
+function decodeBasicHtmlEntities(text) {
+  return String(text || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#0*39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&reg;/g, '')
+    .replace(/&trade;/g, '')
+}
+
+function parseSteamSearchHtml(html, defaultGenres) {
+  const parsed = []
+  if (!html || typeof html !== 'string') return parsed
+
+  if (typeof DOMParser !== 'undefined') {
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    const anchors = doc.querySelectorAll('a[data-ds-appid]')
+    for (const anchor of anchors) {
+      const rawAppId = (anchor.getAttribute('data-ds-appid') || '').trim()
+      if (!/^\d+$/.test(rawAppId)) continue
+      const appId = Number(rawAppId)
+      const cleanTitle = (anchor.querySelector('.title')?.textContent || '')
+        .replace(/[™®©]/g, '')
+        .trim()
+      if (!cleanTitle || STEAM_BACKFILL_EXCLUDE_RE.test(cleanTitle)) continue
+      const relText = anchor.querySelector('.search_released')?.textContent || ''
+      const yearMatch = relText.match(/\b(19\d\d|20[0-3]\d)\b/)
+      const thumbUrl = anchor.querySelector('img')?.getAttribute('src') || null
+      parsed.push(
+        mapSteamGame(appId, cleanTitle, {
+          releaseYear: yearMatch ? yearMatch[1] : '',
+          genres: defaultGenres,
+          thumbUrl,
+          popularity: 76,
+        })
+      )
+    }
+    return parsed
+  }
+
+  const rowRe =
+    /<a\b[^>]*data-ds-appid="([^"]+)"[\s\S]*?<img[^>]*src="([^"]+)"[\s\S]*?<span class="title">([\s\S]*?)<\/span>[\s\S]*?search_released[^>]*>([\s\S]*?)<\/div>/gi
+  let match
+  while ((match = rowRe.exec(html)) !== null) {
+    const rawAppId = match[1].trim()
+    if (!/^\d+$/.test(rawAppId)) continue
+    const appId = Number(rawAppId)
+    const cleanTitle = decodeBasicHtmlEntities(match[3])
+      .replace(/<[^>]+>/g, '')
+      .replace(/[™®©]/g, '')
+      .trim()
+    if (!cleanTitle || STEAM_BACKFILL_EXCLUDE_RE.test(cleanTitle)) continue
+    const yearMatch = match[4].match(/\b(19\d\d|20[0-3]\d)\b/)
+    parsed.push(
+      mapSteamGame(appId, cleanTitle, {
+        releaseYear: yearMatch ? yearMatch[1] : '',
+        genres: defaultGenres,
+        thumbUrl: match[2] || null,
+        popularity: 76,
+      })
+    )
+  }
+  return parsed
+}
+
+async function headCheckWithTimeout(url, timeoutMs = 1500) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const res = await fetch(url, { method: 'HEAD', signal: controller.signal })
+    return res.status
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function verifySteamArtBatch(items) {
+  if (!Array.isArray(items) || items.length === 0) return []
+  const checked = await Promise.all(
+    items.map(async (item) => {
+      const appId = String(item.externalId || '')
+      if (!appId) return item
+      let status = steamArtProbeCache.get(appId)
+      if (!status) {
+        try {
+          const portraitStatus = await headCheckWithTimeout(item.posterUrl, 1500)
+          if (portraitStatus >= 200 && portraitStatus < 400) {
+            status = 'portrait'
+          } else if (portraitStatus === 404 && item.backdropCardUrl) {
+            const cardStatus = await headCheckWithTimeout(item.backdropCardUrl, 1500).catch(() => 0)
+            status = cardStatus >= 200 && cardStatus < 400 ? 'landscape' : 'thumb_only'
+          } else {
+            status = 'unknown'
+          }
+        } catch {
+          status = 'unknown'
+        }
+        steamArtProbeCache.set(appId, status)
+      }
+
+      if (status === 'thumb_only') return null
+      if (status === 'landscape' && item.backdropCardUrl) {
+        return {
+          ...item,
+          posterUrl: item.backdropCardUrl,
+          fallbackPosterUrl: item.thumbFallback || item.backdropCardUrl,
+        }
+      }
+      return item
+    })
+  )
+  return checked.filter(Boolean)
+}
+
+async function fetchSteamStoreBatch(filter, session) {
+  const streams = STEAM_SEARCH_STREAMS[filter] || STEAM_SEARCH_STREAMS['For You']
+  const availableIndices = streams
+    .map((_, idx) => idx)
+    .filter((idx) => !session.cursors[`steamStreamDone:${filter}:${idx}`])
+
+  if (availableIndices.length === 0) {
+    return { items: [], hasMore: false, ok: true }
+  }
+
+  const topAvailable = availableIndices.filter((idx) => streams[idx].filter === 'topsellers')
+  const poolIndices = topAvailable.length > 0 ? topAvailable : availableIndices
+  const tick = session.cursors[`steamStreamTick:${filter}`] || 0
+  session.cursors[`steamStreamTick:${filter}`] = tick + 1
+
+  const streamIdx = poolIndices[tick % poolIndices.length]
+  const stream = streams[streamIdx]
+  const offsetKey = `steam:${filter}:s${streamIdx}`
+  const start = session.langOffsets[offsetKey] || 0
+  session.langOffsets[offsetKey] = start + 25
+
+  const params = new URLSearchParams({
+    start: String(start),
+    count: '25',
+    category1: '998',
+    supportedlang: 'english',
+    infinite: '1',
+  })
+  if (stream.tags) params.set('tags', stream.tags)
+  if (stream.filter) params.set('filter', stream.filter)
+
+  try {
+    const data = await fetchJsonWithTimeout(
+      `/api/steam-store/search/results/?${params.toString()}`,
+      7500
+    )
+    const rawItems = parseSteamSearchHtml(data?.results_html || '', stream.genres)
+    const verifiedItems = await verifySteamArtBatch(rawItems)
+
+    const totalCount = Number(data?.total_count || 0)
+    const streamHasMore = totalCount > 0 ? start + 25 < totalCount : rawItems.length >= 20
+    if (!streamHasMore) {
+      session.cursors[`steamStreamDone:${filter}:${streamIdx}`] = 1
+    }
+
+    const anyStreamLeft = streams.some(
+      (_, idx) => !session.cursors[`steamStreamDone:${filter}:${idx}`]
+    )
+    return {
+      items: verifiedItems,
+      hasMore: anyStreamLeft,
+      ok: true,
+    }
+  } catch {
+    return { items: [], hasMore: false, ok: false }
+  }
+}
+
+async function fetchWikidataGamesPage({ filter = 'For You', offset = 0 }) {
+  const genreClause = WIKIDATA_GAME_FILTER_STATEMENTS[filter]
+  if (genreClause === undefined && filter !== 'For You' && filter !== 'All-Time Hits') {
+    return { items: [], totalHits: 0, hasMore: false, ok: true }
+  }
+
+  const srsearch = [
+    'haswbstatement:P31=Q7889',
+    'haswbstatement:P1733',
+    'haswbstatement:P495',
+    genreClause || '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+
+  const cacheKey = `games::${srsearch}::${offset}`
+  if (wikidataQueryCache.has(cacheKey)) {
+    return wikidataQueryCache.get(cacheKey)
+  }
+
+  const searchUrl = `${WIKIDATA_API_URL}?action=query&list=search&srsearch=${encodeURIComponent(
+    srsearch
+  )}&srlimit=24&sroffset=${offset}&srsort=incoming_links_desc&format=json&origin=*`
+
+  try {
+    const searchData = await fetchJsonWithTimeout(searchUrl, 8500)
+    const searchHits = Array.isArray(searchData?.query?.search) ? searchData.query.search : []
+    const totalHits = Number(searchData?.query?.searchinfo?.totalhits || 0)
+    const ids = searchHits.map((x) => x.title).filter(Boolean)
+    if (ids.length === 0) {
+      const emptyRes = { items: [], totalHits, hasMore: false, ok: true }
+      wikidataQueryCache.set(cacheKey, emptyRes)
+      return emptyRes
+    }
+
+    const entUrl = `${WIKIDATA_API_URL}?action=wbgetentities&ids=${encodeURIComponent(
+      ids.join('|')
+    )}&props=labels|sitelinks|claims&languages=en|en-gb|en-us&sitefilter=enwiki&format=json&origin=*`
+    const entData = await fetchJsonWithTimeout(entUrl, 8500)
+    const entities = entData?.entities || {}
+
+    const rawEntries = []
+    for (let i = 0; i < ids.length; i += 1) {
+      const qid = ids[i]
+      const ent = entities[qid]
+      if (!ent) continue
+      const claims = ent.claims || {}
+      const rawSteamId = String(claims.P1733?.[0]?.mainsnak?.datavalue?.value || '').trim()
+      if (!/^\d+$/.test(rawSteamId)) continue
+
+      const wikiTitle = ent.sitelinks?.enwiki?.title?.replace(/\s*\([^)]*\)$/, '').trim()
+      const title = (
+        ent.labels?.en?.value ||
+        ent.labels?.['en-gb']?.value ||
+        ent.labels?.['en-us']?.value ||
+        wikiTitle ||
+        ''
+      )
+        .replace(/[™®©]/g, '')
+        .trim()
+      if (!title || STEAM_BACKFILL_EXCLUDE_RE.test(title)) continue
+
+      const pubTime = claims.P577?.[0]?.mainsnak?.datavalue?.value?.time || ''
+      const yearMatch = pubTime.match(/\+?(\d{4})/)
+      const releaseYear = yearMatch ? yearMatch[1] : ''
+
+      const platforms = []
+      for (const claim of claims.P400 || []) {
+        const pQid = claim?.mainsnak?.datavalue?.value?.id
+        const mapped = pQid ? WIKIDATA_GAME_PLATFORM_QIDS[pQid] : null
+        if (mapped && !platforms.includes(mapped)) platforms.push(mapped)
+      }
+      if (!platforms.includes('PC')) platforms.unshift('PC')
+
+      const genres = []
+      for (const claim of claims.P136 || []) {
+        const gQid = claim?.mainsnak?.datavalue?.value?.id
+        const mapped = gQid ? WIKIDATA_GAME_GENRE_QIDS[gQid] : null
+        if (mapped && !genres.includes(mapped)) genres.push(mapped)
+        if (genres.length >= 4) break
+      }
+
+      rawEntries.push(
+        mapSteamGame(Number(rawSteamId), title, {
+          releaseYear,
+          platforms,
+          genres: genres.length > 0 ? genres : ['Action'],
+          popularity: Math.max(55, 95 - offset * 0.08 - i * 0.6),
+        })
+      )
+    }
+
+    const verified = await verifySteamArtBatch(rawEntries)
+    const result = {
+      items: verified,
+      totalHits,
+      hasMore: offset + ids.length < totalHits,
+      ok: true,
+    }
+    wikidataQueryCache.set(cacheKey, result)
+    return result
+  } catch {
+    return { items: [], totalHits: 0, hasMore: false, ok: false }
   }
 }
 
@@ -1164,7 +1518,7 @@ async function fetchWikidataPage({
     const totalHits = Number(searchData?.query?.searchinfo?.totalhits || 0)
     const ids = searchHits.map((x) => x.title).filter(Boolean)
     if (ids.length === 0) {
-      const emptyRes = { items: [], totalHits, hasMore: false }
+      const emptyRes = { items: [], totalHits, hasMore: false, ok: true }
       wikidataQueryCache.set(cacheKey, emptyRes)
       return emptyRes
     }
@@ -1391,16 +1745,59 @@ async function fetchRelatedRecommendations(
     }
 
     const itemGenres = new Set((item.genres || []).map((g) => g.toLowerCase()))
-    return CURATED_GAMES_CATALOG.filter(
+    const curatedMatches = CURATED_GAMES_CATALOG.filter(
       (g) =>
         normalizeTitleKey(g.title) !== normalizeTitleKey(item.title) &&
         g.genres.some((genre) => itemGenres.has(genre.toLowerCase()))
     )
-      .slice(0, 8)
+      .slice(0, 6)
       .map((g) => ({
         ...mapSteamGame(g.steamAppId, g.title, g),
         _fromRelated: true,
       }))
+
+    if (curatedMatches.length >= 6) return curatedMatches
+
+    const genreTagMap = [
+      ['soulslike', '29482'],
+      ['open world', '1695'],
+      ['rpg', '122'],
+      ['role', '122'],
+      ['story', '1742'],
+      ['narrative', '1742'],
+      ['fps', '1663'],
+      ['shooter', '1774'],
+      ['indie', '492'],
+      ['horror', '1667'],
+      ['stealth', '1687'],
+      ['strategy', '9'],
+      ['fighting', '1743'],
+      ['racing', '699'],
+      ['action', '19'],
+    ]
+    const matchedTag =
+      genreTagMap.find(([needle]) =>
+        Array.from(itemGenres).some((g) => g.includes(needle))
+      )?.[1] || '19'
+
+    try {
+      const start = Math.floor(Math.random() * 4) * 25
+      const steamData = await fetchJsonWithTimeout(
+        `/api/steam-store/search/results/?start=${start}&count=25&category1=998&supportedlang=english&tags=${matchedTag}&filter=topsellers&infinite=1`,
+        6500
+      )
+      const parsed = parseSteamSearchHtml(
+        steamData?.results_html || '',
+        item.genres?.length ? item.genres.slice(0, 3) : ['Action']
+      ).filter((g) => normalizeTitleKey(g.title) !== normalizeTitleKey(item.title))
+      const verified = await verifySteamArtBatch(parsed.slice(0, 10))
+      return [...curatedMatches, ...verified.map((g) => ({ ...g, _fromRelated: true }))].slice(
+        0,
+        10
+      )
+    } catch {
+      return curatedMatches
+    }
   }
 
   // Cinema Anime recommendations via AniList
@@ -1663,22 +2060,25 @@ export async function fetchBackfillBatch({
     collectCandidates(validRelated)
   }
 
-  // Pull up to 3 provider passes per batch so skipped/archived/missing-poster items never truncate a feed
-  for (let pass = 0; pass < 3 && uniqueBatch.length < batchSize && moreAvailable; pass += 1) {
+  // Pull up to 6 provider passes per batch so skipped/archived/missing-poster items never truncate a feed
+  for (let pass = 0; pass < 6 && uniqueBatch.length < batchSize && moreAvailable; pass += 1) {
     const currentPage = (session.cursors[cursorKey] || 0) + 1
     session.cursors[cursorKey] = currentPage
     const pool = []
     let passHasMore = false
 
     if (section === 'games') {
-      if (rawgApiKey) {
+      let rawgHasMore = false
+      if (rawgApiKey && !session.cursors[`rawgExhausted:${filter}`]) {
+        const rawgPage = (session.cursors[`rawgPage:${filter}`] || 0) + 1
+        session.cursors[`rawgPage:${filter}`] = rawgPage
         try {
           const cfg = RAWG_FILTER_PARAMS[filter] || RAWG_FILTER_PARAMS['For You']
           const params = new URLSearchParams({
             key: rawgApiKey,
             platforms: '4,187,18,1,186',
             page_size: '24',
-            page: String(currentPage),
+            page: String(rawgPage),
             ordering: cfg.ordering,
           })
           if (cfg.genres) params.set('genres', cfg.genres)
@@ -1689,46 +2089,113 @@ export async function fetchBackfillBatch({
             .filter((g) => g.background_image)
             .map(mapRawgGame)
           pool.push(...rawgItems)
-          if (data.next) passHasMore = true
+          if (data.next) {
+            rawgHasMore = true
+          } else {
+            session.cursors[`rawgExhausted:${filter}`] = 1
+          }
         } catch {
-          // Fall through to Steam pipeline
+          // Fall through to Steam + Wikidata pipeline
         }
       }
 
-      if (currentPage <= 2) {
+      let hasMoreCurated = false
+      if (!session.cursors[`games:curatedDone:${filter}`]) {
         const curatedGames = CURATED_GAMES_CATALOG.map((g) =>
           mapSteamGame(g.steamAppId, g.title, g)
         )
-          .filter((g) => matchesGamesFilter(g, filter))
+          .filter(
+            (g) =>
+              matchesGamesFilter(g, filter) &&
+              !isItemExcluded(g, exclusionIndex, session.seenKeys, session.actedKeys)
+          )
           .sort(
             (a, b) =>
               scoreCandidateWithProfile(b, session, preferredLanguages) -
               scoreCandidateWithProfile(a, session, preferredLanguages)
           )
-        pool.push(...curatedGames)
+        if (curatedGames.length === 0) {
+          session.cursors[`games:curatedDone:${filter}`] = 1
+        } else {
+          pool.push(...curatedGames)
+          if (curatedGames.length > batchSize) {
+            hasMoreCurated = true
+          }
+        }
       }
 
-      const queries = STEAM_FILTER_QUERIES[filter] || STEAM_FILTER_QUERIES['For You']
-      const term = queries[(currentPage - 1) % queries.length]
-      try {
-        const steamData = await fetchJsonWithTimeout(
-          `/api/steam/storesearch/?term=${encodeURIComponent(term)}&l=english&cc=US&category1=998`,
-          6000
-        )
-        const steamItems = (steamData?.items || [])
-          .filter((entry) => entry?.name && !STEAM_BACKFILL_EXCLUDE_RE.test(entry.name))
-          .slice(0, 24)
-          .map((entry) =>
-            mapSteamGame(entry.id, entry.name.replace(/[™®©]/g, '').trim() || 'Untitled', {
-              genres: filter === 'For You' || filter === 'All-Time Hits' ? ['Action'] : [filter],
-              popularity: 68,
-            })
-          )
-        pool.push(...steamItems)
-        if (steamItems.length > 0 || currentPage < queries.length) passHasMore = true
-      } catch {
-        // Ignore Steam lookup failure
+      let steamRes = { items: [], hasMore: false, ok: false }
+      let wdHasMore = false
+      const wdSupported = WIKIDATA_GAME_FILTER_STATEMENTS[filter] !== undefined
+
+      if (filter === 'All-Time Hits') {
+        const shouldFetchWd = wdSupported && !session.cursors[`wdGamesDone:${filter}`]
+        let wdPromise = Promise.resolve({ items: [], hasMore: false })
+        if (shouldFetchWd) {
+          const wdOffsetKey = `wdGames:${filter}`
+          const wdOffset = session.langOffsets[wdOffsetKey] || 0
+          session.langOffsets[wdOffsetKey] = wdOffset + 24
+          wdPromise = fetchWikidataGamesPage({ filter, offset: wdOffset })
+        }
+
+        const [sRes, wdRes] = await Promise.all([
+          fetchSteamStoreBatch(filter, session),
+          wdPromise,
+        ])
+        steamRes = sRes
+        wdHasMore = wdRes.hasMore
+        if (shouldFetchWd && wdRes.ok && !wdRes.hasMore) {
+          session.cursors[`wdGamesDone:${filter}`] = 1
+        }
+        // Lead All-Time Hits with Wikidata cultural classics + Steam top sellers
+        pool.push(...wdRes.items, ...steamRes.items)
+      } else {
+        steamRes = await fetchSteamStoreBatch(filter, session)
+        pool.push(...steamRes.items)
+        const shouldFetchWikidata =
+          wdSupported &&
+          !session.cursors[`wdGamesDone:${filter}`] &&
+          (!steamRes.ok || pool.length < batchSize || currentPage % 2 === 0)
+
+        if (shouldFetchWikidata) {
+          const wdOffsetKey = `wdGames:${filter}`
+          const wdOffset = session.langOffsets[wdOffsetKey] || 0
+          session.langOffsets[wdOffsetKey] = wdOffset + 24
+          const wdRes = await fetchWikidataGamesPage({ filter, offset: wdOffset })
+          pool.push(...wdRes.items)
+          wdHasMore = wdRes.hasMore
+          if (wdRes.ok && !wdRes.hasMore) session.cursors[`wdGamesDone:${filter}`] = 1
+        }
       }
+
+      // Legacy storesearch fallback if both Steam search/results and Wikidata are unavailable
+      if (!steamRes.ok && pool.length === 0) {
+        const queries = STEAM_FILTER_QUERIES[filter] || STEAM_FILTER_QUERIES['For You']
+        const term = queries[(currentPage - 1) % queries.length]
+        try {
+          const steamData = await fetchJsonWithTimeout(
+            `/api/steam/storesearch/?term=${encodeURIComponent(term)}&l=english&cc=US&category1=998`,
+            6000
+          )
+          const fallbackItems = (steamData?.items || [])
+            .filter((entry) => entry?.name && !STEAM_BACKFILL_EXCLUDE_RE.test(entry.name))
+            .slice(0, 24)
+            .map((entry) =>
+              mapSteamGame(entry.id, entry.name.replace(/[™®©]/g, '').trim() || 'Untitled', {
+                genres: filter === 'For You' || filter === 'All-Time Hits' ? ['Action'] : [filter],
+                popularity: 68,
+              })
+            )
+          pool.push(...fallbackItems)
+          if (fallbackItems.length > 0 && currentPage < queries.length) {
+            passHasMore = true
+          }
+        } catch {
+          // Ignore fallback failure
+        }
+      }
+
+      passHasMore = passHasMore || rawgHasMore || steamRes.hasMore || wdHasMore || hasMoreCurated
     } else if (filter === 'Anime') {
       const aniRes = await fetchAniListBatch(currentPage)
       pool.push(...aniRes.items)

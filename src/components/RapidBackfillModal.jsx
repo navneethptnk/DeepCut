@@ -13,6 +13,7 @@ import {
   resetSessionFilterFeed,
 } from '../services/rapidBackfillEngine'
 import { BACKFILL_GENRES, normalizePreferredGenres } from '../utils/backfillGenres'
+import { acquireBodyScrollLock } from '../utils/bodyScrollLock'
 import { LANGUAGE_OPTIONS, normalizeLanguageCode } from '../utils/languages'
 import { buildOrderedArtworkSources } from '../utils/mediaAspect'
 import { RATING_TIERS } from '../utils/ratings'
@@ -110,6 +111,8 @@ export function RapidBackfillModal({
   const sentinelRef = useRef(null)
   const toastTimerRef = useRef(null)
   const fetchGenerationRef = useRef(0)
+  const isFetchingMoreRef = useRef(false)
+  const consecutiveEmptyRef = useRef(0)
 
   const showLanguageGate =
     activeSection === 'cinema' && (preferredLanguages.length === 0 || editingLanguages)
@@ -142,6 +145,8 @@ export function RapidBackfillModal({
     settingsRef.current = settings
   }, [settings])
 
+  useEffect(() => acquireBodyScrollLock(), [])
+
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.key === 'Escape' && !isDetailOpen) {
@@ -155,10 +160,8 @@ export function RapidBackfillModal({
       }
     }
     window.addEventListener('keydown', onKeyDown)
-    document.body.style.overflow = 'hidden'
     return () => {
       window.removeEventListener('keydown', onKeyDown)
-      document.body.style.overflow = ''
     }
   }, [onClose, isDetailOpen, editingGenres, editingLanguages, preferredLanguages.length])
 
@@ -183,11 +186,19 @@ export function RapidBackfillModal({
         setHasMore(false)
         setLoadingInitial(false)
         setLoadingMore(false)
+        isFetchingMoreRef.current = false
         return
+      }
+
+      if (!reset && isFetchingMoreRef.current) return
+      if (!reset) {
+        isFetchingMoreRef.current = true
       }
 
       const gen = reset ? ++fetchGenerationRef.current : fetchGenerationRef.current
       if (reset) {
+        consecutiveEmptyRef.current = 0
+        isFetchingMoreRef.current = false
         setLoadingInitial(true)
         setCards([])
         setHasMore(true)
@@ -212,16 +223,33 @@ export function RapidBackfillModal({
 
         if (gen !== fetchGenerationRef.current) return
 
+        let appendedCount = 0
         setCards((prev) => {
-          if (reset) return result.items
+          if (reset) {
+            appendedCount = result.items.length
+            return result.items
+          }
           const existingUids = new Set(prev.map((c) => c.uid))
           const appended = result.items.filter(
             (item) => !existingUids.has(item.uid) && !isItemExcluded(item, exclusionRef.current)
           )
+          appendedCount = appended.length
           return [...prev, ...appended]
         })
-        setHasMore(result.hasMore)
+
+        if (appendedCount > 0) {
+          consecutiveEmptyRef.current = 0
+          setHasMore(result.hasMore)
+        } else if (result.hasMore) {
+          consecutiveEmptyRef.current += 1
+          setHasMore(consecutiveEmptyRef.current < 4)
+        } else {
+          setHasMore(false)
+        }
       } finally {
+        if (!reset) {
+          isFetchingMoreRef.current = false
+        }
         if (gen === fetchGenerationRef.current) {
           setLoadingInitial(false)
           setLoadingMore(false)
@@ -235,6 +263,8 @@ export function RapidBackfillModal({
     if (showPreferencesSheet) return undefined
     let cancelled = false
     const gen = ++fetchGenerationRef.current
+    isFetchingMoreRef.current = false
+    consecutiveEmptyRef.current = 0
     resetSessionFilterFeed(sessionRef.current)
 
     fetchBackfillBatch({
@@ -250,7 +280,15 @@ export function RapidBackfillModal({
       .then((result) => {
         if (cancelled || gen !== fetchGenerationRef.current) return
         setCards(result.items)
-        setHasMore(result.hasMore)
+        if (result.items.length > 0) {
+          consecutiveEmptyRef.current = 0
+          setHasMore(result.hasMore)
+        } else if (result.hasMore) {
+          consecutiveEmptyRef.current = 1
+          setHasMore(true)
+        } else {
+          setHasMore(false)
+        }
       })
       .finally(() => {
         if (!cancelled && gen === fetchGenerationRef.current) {
@@ -271,6 +309,16 @@ export function RapidBackfillModal({
     preferredGenresKey,
     preferredGenres,
   ])
+
+  // Proactively replenish when cards run low (rapid tapping or sparse filtered batch)
+  useEffect(() => {
+    if (showPreferencesSheet || loadingInitial || loadingMore || !hasMore) return undefined
+    if (cards.length > 8) return undefined
+    const timer = setTimeout(() => {
+      loadBatch({ reset: false })
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [showPreferencesSheet, loadingInitial, loadingMore, hasMore, cards.length, loadBatch])
 
   // Infinite scroll sentinel appends strictly below existing cards
   useEffect(() => {
@@ -449,8 +497,7 @@ export function RapidBackfillModal({
   const handleResetDismissed = () => {
     resetDismissedBackfillTitles()
     setDismissedCount(0)
-    sessionRef.current.cursors = {}
-    sessionRef.current.seenKeys.clear()
+    resetSessionFilterFeed(sessionRef.current)
     loadBatch({ reset: true })
   }
 
@@ -843,7 +890,7 @@ export function RapidBackfillModal({
               </div>
             </form>
           </div>
-        ) : loadingInitial ? (
+        ) : loadingInitial || (cards.length === 0 && (loadingMore || hasMore)) ? (
           <div className="mx-auto max-w-[1680px] px-4 pt-6 sm:px-8 lg:px-12">
             <div className="mb-5 flex justify-center py-2">
               <DeepCutLoader size={28} />
@@ -913,7 +960,12 @@ export function RapidBackfillModal({
                       <div className="relative aspect-[2/3] w-full overflow-hidden bg-[#080808]">
                         {(() => {
                           const posterSources = buildOrderedArtworkSources(
-                            [item.posterUrl, item.fallbackPosterUrl, item.backdropCardUrl],
+                            [
+                              item.posterUrl,
+                              item.fallbackPosterUrl,
+                              item.backdropCardUrl,
+                              item.thumbFallback,
+                            ],
                             'poster',
                             activeSection,
                             item

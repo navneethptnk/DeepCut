@@ -1,6 +1,6 @@
-import { Plus } from 'lucide-react'
+import { ArrowRightLeft, Plus } from 'lucide-react'
 
-export function EmptyState({ section = 'cinema', onAddFirst }) {
+export function EmptyState({ section = 'cinema', onAddFirst, onOpenMigration }) {
   const isGames = section === 'games'
   return (
     <div className="flex min-h-[calc(100dvh-70px)] items-center justify-center bg-[#000000] px-4 pt-[calc(env(safe-area-inset-top)+4.5rem)] pb-12 sm:pt-[calc(env(safe-area-inset-top)+5.5rem)]">
@@ -11,10 +11,10 @@ export function EmptyState({ section = 'cinema', onAddFirst }) {
         <p className="mt-2.5 text-sm leading-relaxed text-[#888888]">
           {isGames
             ? 'Log PC, PS5, and Xbox games you’ve played to build your personal game archive.'
-            : 'Add movies and shows you’ve watched to build your personal reference list.'}
+            : 'Add movies and shows you’ve watched, or migrate your vault from Letterboxd & IMDb.'}
         </p>
 
-        <div className="mt-6 flex justify-center">
+        <div className="mt-6 flex flex-wrap justify-center gap-3">
           <button
             type="button"
             data-tour="empty-add-trigger"
@@ -24,6 +24,17 @@ export function EmptyState({ section = 'cinema', onAddFirst }) {
             <Plus className="h-4 w-4 stroke-[2.5]" />
             <span>{isGames ? 'Add Game' : 'Add Title'}</span>
           </button>
+
+          {onOpenMigration && (
+            <button
+              type="button"
+              onClick={onOpenMigration}
+              className="inline-flex items-center gap-2 border border-[#2A2A2A] bg-[#000000] px-5 py-3 text-sm font-semibold text-[#E5E5E5] transition-colors hover:border-[#FF2A2A] hover:text-white"
+            >
+              <ArrowRightLeft className="h-4 w-4 text-[#FF2A2A]" />
+              <span>{isGames ? 'Import CSV' : 'Migrate from Letterboxd'}</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

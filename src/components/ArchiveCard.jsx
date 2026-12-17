@@ -2,8 +2,9 @@ import { memo, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { Coffee, Heart, Info, PenLine, Pin, PinOff } from 'lucide-react'
 import { useIsMobile, useIsTouchDevice } from '../hooks/useIsMobile'
+import { useRatingDisplayMode } from '../hooks/useRatingDisplayMode'
 import { buildOrderedArtworkSources } from '../utils/mediaAspect'
-import { getRatingTier } from '../utils/ratings'
+import { formatVerdictWithRating, getRatingTier } from '../utils/ratings'
 import { CinemaImage } from './CinemaImage'
 
 const EASE = [0.22, 1, 0.36, 1]
@@ -28,6 +29,7 @@ export const ArchiveCard = memo(function ArchiveCard({
   const suppressNextClickRef = useRef(false)
 
   const tier = getRatingTier(item.ratingTier)
+  const ratingMode = useRatingDisplayMode()
 
   useEffect(() => {
     return () => {
@@ -198,7 +200,7 @@ export const ArchiveCard = memo(function ArchiveCard({
                     className={`inline-flex items-center gap-1.5 border px-2 py-0.5 text-[11px] font-semibold ${tier.badgeClass}`}
                   >
                     <span className={`h-1.5 w-1.5 ${tier.dotClass}`} />
-                    {tier.label}
+                    {formatVerdictWithRating(item.ratingTier, item.userRating, ratingMode)}
                   </span>
 
                   <div className="flex items-center gap-1">

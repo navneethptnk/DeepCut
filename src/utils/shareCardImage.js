@@ -1,3 +1,4 @@
+import { buildOrderedArtworkSources } from './mediaAspect'
 import { getRatingTier } from './ratings'
 
 const TIER_COLORS = {
@@ -7,8 +8,36 @@ const TIER_COLORS = {
   perfect: { bg: '#9333EA', text: '#FFFFFF' },
 }
 
-function loadCorsImage(url, timeoutMs = 5500) {
-  if (!url || typeof url !== 'string') return Promise.resolve(null)
+async function loadCorsImage(url, timeoutMs = 5500) {
+  if (!url || typeof url !== 'string') return null
+
+  // Fetch with CORS mode first to bypass non-CORS HTTP cache poisoning from <img> tags
+  try {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    const res = await fetch(url, { mode: 'cors', cache: 'reload', signal: controller.signal })
+    clearTimeout(timer)
+    if (res.ok) {
+      const blob = await res.blob()
+      const objUrl = URL.createObjectURL(blob)
+      const loaded = await new Promise((resolve) => {
+        const img = new Image()
+        img.onload = () => resolve(img)
+        img.onerror = () => {
+          URL.revokeObjectURL(objUrl)
+          resolve(null)
+        }
+        img.src = objUrl
+      })
+      if (loaded) {
+        loaded._revokeUrl = objUrl
+        return loaded
+      }
+    }
+  } catch {
+    // Fall back to direct Image with crossOrigin='anonymous'
+  }
+
   return new Promise((resolve) => {
     const img = new Image()
     img.crossOrigin = 'anonymous'
@@ -26,7 +55,8 @@ function loadCorsImage(url, timeoutMs = 5500) {
       clearTimeout(timer)
       resolve(null)
     }
-    img.src = url
+    const separator = url.includes('?') ? '&' : '?'
+    img.src = `${url}${separator}_dc_cors=1`
   })
 }
 
@@ -36,8 +66,17 @@ function wrapTextLines(ctx, text, maxWidth, maxLines) {
   const lines = []
   let current = ''
 
+  const truncateToken = (token) => {
+    if (ctx.measureText(token).width <= maxWidth) return token
+    let cut = token
+    while (cut.length > 1 && ctx.measureText(`${cut}…`).width > maxWidth) {
+      cut = cut.slice(0, -1)
+    }
+    return `${cut}…`
+  }
+
   for (let i = 0; i < words.length; i += 1) {
-    const word = words[i]
+    const word = truncateToken(words[i])
     const testLine = current ? `${current} ${word}` : word
     if (ctx.measureText(testLine).width <= maxWidth) {
       current = testLine
@@ -124,14 +163,26 @@ export async function generateShareCardBlob(item) {
   const posterX = (width - posterW) / 2
   const posterY = 152
 
-  const primaryUrl = item.posterUrl || item.backdropCardUrl
-  const fallbackUrl = item.backdropCardUrl && item.backdropCardUrl !== primaryUrl ? item.backdropCardUrl : null
-  const img = (await loadCorsImage(primaryUrl)) || (fallbackUrl ? await loadCorsImage(fallbackUrl) : null)
+  const mediaSection = item.mediaType === 'game' ? 'games' : 'cinema'
+  const posterSources = buildOrderedArtworkSources(
+    [item.posterUrl, item.backdropCardUrl],
+    'poster',
+    mediaSection,
+    item
+  )
+  let img = null
+  for (const srcUrl of posterSources) {
+    img = await loadCorsImage(srcUrl)
+    if (img) break
+  }
 
   ctx.fillStyle = '#0A0A0A'
   ctx.fillRect(posterX, posterY, posterW, posterH)
   if (img) {
     drawCoverImage(ctx, img, posterX, posterY, posterW, posterH)
+    if (img._revokeUrl) {
+      URL.revokeObjectURL(img._revokeUrl)
+    }
   } else {
     ctx.fillStyle = '#555555'
     ctx.font = '600 28px "Roboto Flex", system-ui, sans-serif'
@@ -176,7 +227,9 @@ export async function generateShareCardBlob(item) {
   if (metaParts.length > 0) {
     ctx.fillStyle = '#888888'
     ctx.font = '500 24px "Roboto Flex", system-ui, sans-serif'
-    ctx.fillText(metaParts.join('  ·  '), 64 + badgeW + 20, cursorY + 7)
+    const metaX = 64 + badgeW + 20
+    const metaMaxW = Math.max(80, width - 64 - metaX)
+    ctx.fillText(metaParts.join('  ·  '), metaX, cursorY + 7, metaMaxW)
   }
 
   // Synopsis snippet

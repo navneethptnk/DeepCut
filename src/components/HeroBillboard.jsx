@@ -1,8 +1,9 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { ChevronLeft, ChevronRight, Info, PenLine, Shuffle } from 'lucide-react'
 import { useIsMobile } from '../hooks/useIsMobile'
+import { useRatingDisplayMode } from '../hooks/useRatingDisplayMode'
 import { buildOrderedArtworkSources } from '../utils/mediaAspect'
-import { getRatingTier } from '../utils/ratings'
+import { formatVerdictWithRating, getRatingTier } from '../utils/ratings'
 import { CinemaImage } from './CinemaImage'
 
 const EASE = [0.22, 1, 0.36, 1]
@@ -16,10 +17,12 @@ export function HeroBillboard({
   onShuffleHero,
 }) {
   const isMobile = useIsMobile()
+  const ratingMode = useRatingDisplayMode()
 
   if (!item) return null
 
   const tier = getRatingTier(item.ratingTier)
+  const verdictDisplay = formatVerdictWithRating(item.ratingTier, item.userRating, ratingMode)
   const mediaSection = item.mediaType === 'game' ? 'games' : 'cinema'
 
   const desktopSources = buildOrderedArtworkSources(
@@ -102,7 +105,7 @@ export function HeroBillboard({
               <div className="mt-3 flex flex-wrap items-center gap-3 text-xs sm:text-sm">
                 <span className={`inline-flex items-center gap-1.5 border px-2.5 py-0.5 font-semibold ${tier.badgeClass}`}>
                   <span className={`h-1.5 w-1.5 ${tier.dotClass}`} />
-                  {tier.label}
+                  {verdictDisplay}
                 </span>
                 {item.genres.length > 0 && (
                   <span className="text-[#999999]">{item.genres.slice(0, 3).join(' · ')}</span>

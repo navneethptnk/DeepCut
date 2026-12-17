@@ -36,7 +36,7 @@ function truncateAtWord(text, maxLength = 150) {
   return `${(lastSpace > 40 ? sliced.slice(0, lastSpace) : sliced).trim()}…`
 }
 
-function getCleanSynopsis(item) {
+function getCleanSynopsis(item, includeNote = false) {
   const overview = String(item.overview || '').trim()
   const ignored = [
     'no synopsis available.',
@@ -47,14 +47,15 @@ function getCleanSynopsis(item) {
   if (overview && !ignored.includes(overview.toLowerCase())) {
     return truncateAtWord(overview, 150)
   }
+  if (!includeNote) return ''
   const note = String(item.memoryNote || '').trim()
   return note ? truncateAtWord(note, 150) : ''
 }
 
-function buildShareUrl(item) {
+function buildShareUrl(item, { includeNote = false } = {}) {
   const img = sanitizeImageUrl(item.posterUrl || item.backdropCardUrl)
-  const synopsis = getCleanSynopsis(item)
-  const note = truncateAtWord(item.memoryNote || '', 120)
+  const synopsis = getCleanSynopsis(item, includeNote)
+  const note = includeNote ? truncateAtWord(item.memoryNote || '', 120) : ''
   const payload = {
     t: String(item.title || 'Untitled').slice(0, 140),
     m: item.mediaType === 'game' ? 'game' : item.mediaType === 'tv' ? 'tv' : 'movie',
@@ -81,17 +82,27 @@ export function decodeShareToken(token) {
   if (!token || typeof token !== 'string') return null
   try {
     const raw = JSON.parse(fromBase64Url(token))
-    if (!raw || !raw.t) return null
+    if (!raw || typeof raw.t !== 'string' || !raw.t.trim()) return null
     const mediaType = raw.m === 'game' ? 'game' : raw.m === 'tv' ? 'tv' : 'movie'
     const posterUrl = sanitizeImageUrl(raw.img)
     const backdropCardUrl = sanitizeImageUrl(raw.bg) || posterUrl
+    const titleStr = raw.t.trim()
+    const yearStr = String(raw.y || '').trim()
+    const slug = titleStr
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48)
+    const deterministicId = yearStr
+      ? `shared-${mediaType}-${slug || 'title'}-${yearStr.replace(/[^0-9]/g, '')}`
+      : `shared-${mediaType}-${slug || 'title'}`
     return {
-      id: `shared-${mediaType}-${Date.now()}`,
+      id: deterministicId,
       source: 'shared',
-      externalId: Date.now(),
+      externalId: deterministicId,
       mediaType,
-      title: String(raw.t),
-      releaseYear: String(raw.y || ''),
+      title: titleStr,
+      releaseYear: yearStr,
       certification: String(raw.c || ''),
       runtimeDisplay: String(raw.r || ''),
       platforms: Array.isArray(raw.p) ? raw.p.filter(Boolean) : [],
@@ -121,12 +132,17 @@ export function readShareItemFromUrl() {
   return token ? decodeShareToken(token) : null
 }
 
-function buildShareText(item) {
+function buildShareText(item, includeNote = false) {
   const header = item.releaseYear ? `${item.title} (${item.releaseYear})` : item.title
-  const synopsis = getCleanSynopsis(item)
+  const synopsis = getCleanSynopsis(item, false)
+  const note = includeNote ? truncateAtWord(item.memoryNote || '', 120) : ''
 
-  if (synopsis) {
-    return `Hey, here's my recommendation: ${header}\n\n${synopsis}`
+  const body = [synopsis, note ? (synopsis ? `Note: ${note}` : note) : '']
+    .filter(Boolean)
+    .join('\n\n')
+
+  if (body) {
+    return `Hey, here's my recommendation: ${header}\n\n${body}`
   }
 
   return `Hey, here's my recommendation: ${header}`
@@ -134,8 +150,12 @@ function buildShareText(item) {
 
 async function copyTextFallback(value) {
   if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(value)
-    return
+    try {
+      await navigator.clipboard.writeText(value)
+      return
+    } catch {
+      // Fall through to execCommand fallback
+    }
   }
   const textarea = document.createElement('textarea')
   textarea.value = value
@@ -143,9 +163,14 @@ async function copyTextFallback(value) {
   textarea.style.position = 'fixed'
   textarea.style.opacity = '0'
   document.body.appendChild(textarea)
+  textarea.focus()
   textarea.select()
-  document.execCommand('copy')
+  textarea.setSelectionRange(0, value.length)
+  const ok = document.execCommand('copy')
   document.body.removeChild(textarea)
+  if (!ok) {
+    throw new Error('Clipboard copy failed')
+  }
 }
 
 export async function copyShareText(value) {
@@ -156,9 +181,9 @@ export function canUseNativeShare() {
   return typeof navigator !== 'undefined' && typeof navigator.share === 'function'
 }
 
-export function buildShareTargets(item) {
-  const shareUrl = buildShareUrl(item)
-  const shareText = buildShareText(item)
+export function buildShareTargets(item, { includeNote = false } = {}) {
+  const shareUrl = buildShareUrl(item, { includeNote })
+  const shareText = buildShareText(item, includeNote)
   const shareTitle = item.releaseYear ? `${item.title} (${item.releaseYear})` : item.title
   const fullMessage = `${shareText}\n\nOpen in DeepCut:\n${shareUrl}`
 
@@ -176,25 +201,37 @@ export function buildShareTargets(item) {
   }
 }
 
-export async function triggerNativeShare(item, cardFile = null) {
+export async function triggerNativeShare(item, cardFile = null, options = {}) {
   if (!canUseNativeShare()) {
     return { method: 'unsupported' }
   }
-  const { shareUrl, shareText, shareTitle } = buildShareTargets(item)
-  const payload = {
+  const { shareUrl, shareText, shareTitle } = buildShareTargets(item, options)
+  const basePayload = {
     title: `DeepCut: ${shareTitle}`,
     text: `${shareText}\n\nOpen in DeepCut:`,
     url: shareUrl,
   }
-  if (cardFile && navigator.canShare?.({ files: [cardFile] })) {
-    payload.files = [cardFile]
-  }
+  const filePayload = cardFile ? { ...basePayload, files: [cardFile] } : null
+  const useFilePayload = Boolean(
+    filePayload && (!navigator.canShare || navigator.canShare(filePayload))
+  )
+
   try {
-    await navigator.share(payload)
+    await navigator.share(useFilePayload ? filePayload : basePayload)
     return { method: 'native', url: shareUrl }
   } catch (err) {
     if (err?.name === 'AbortError') {
       return { method: 'cancelled', url: shareUrl }
+    }
+    if (useFilePayload) {
+      try {
+        await navigator.share(basePayload)
+        return { method: 'native', url: shareUrl }
+      } catch (retryErr) {
+        if (retryErr?.name === 'AbortError') {
+          return { method: 'cancelled', url: shareUrl }
+        }
+      }
     }
     return { method: 'fallback', url: shareUrl }
   }

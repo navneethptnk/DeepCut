@@ -1,6 +1,8 @@
 import { useEffect } from 'react'
-import { motion } from 'framer-motion'
+import { motion, useDragControls } from 'framer-motion'
 import { Coffee, Heart, Info, PenLine, Pin, PinOff, Share2, X } from 'lucide-react'
+import { acquireBodyScrollLock } from '../utils/bodyScrollLock'
+import { buildOrderedArtworkSources } from '../utils/mediaAspect'
 import { CinemaImage } from './CinemaImage'
 import { VerdictSelector } from './VerdictSelector'
 
@@ -17,15 +19,23 @@ export function TouchActionSheet({
   onShare,
   onChangeVerdict,
 }) {
+  const dragControls = useDragControls()
+  const posterSources = buildOrderedArtworkSources(
+    [item.posterUrl, item.backdropCardUrl],
+    'poster',
+    item.mediaType === 'game' ? 'games' : 'cinema',
+    item
+  )
+
   useEffect(() => {
+    const releaseScrollLock = acquireBodyScrollLock()
     const onKeyDown = (e) => {
       if (e.key === 'Escape') onClose()
     }
     window.addEventListener('keydown', onKeyDown)
-    document.body.style.overflow = 'hidden'
     return () => {
       window.removeEventListener('keydown', onKeyDown)
-      document.body.style.overflow = ''
+      releaseScrollLock()
     }
   }, [onClose])
 
@@ -44,6 +54,8 @@ export function TouchActionSheet({
         exit={{ y: '100%' }}
         transition={{ duration: 0.3, ease: EASE }}
         drag="y"
+        dragControls={dragControls}
+        dragListener={false}
         dragConstraints={{ top: 0, bottom: 0 }}
         dragElastic={{ top: 0, bottom: 0.45 }}
         onDragEnd={(_event, info) => {
@@ -57,13 +69,19 @@ export function TouchActionSheet({
         aria-label={`${item.title} actions`}
         className="max-h-[88dvh] w-full max-w-xl overflow-y-auto overscroll-contain border border-b-0 border-[#242424] bg-[#000000] pb-[env(safe-area-inset-bottom)]"
       >
-        <div className="flex justify-center pt-2.5 pb-1" aria-hidden="true">
+        <div
+          onPointerDown={(e) => dragControls.start(e)}
+          className="flex touch-none cursor-grab justify-center pt-3 pb-2 active:cursor-grabbing"
+          aria-hidden="true"
+        >
           <span className="h-[2px] w-10 bg-[#2A2A2A]" />
         </div>
         <div className="flex items-start gap-3.5 border-b border-[#1A1A1A] p-4">
           <CinemaImage
-            src={item.posterUrl || item.backdropCardUrl}
+            src={posterSources[0] || null}
+            fallbackSrc={posterSources.slice(1)}
             alt={item.title}
+            expectedOrientation="portrait"
             className="aspect-[2/3] w-16 shrink-0 border border-[#1A1A1A]"
           />
           <div className="min-w-0 flex-1">

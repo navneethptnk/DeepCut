@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
   ArrowDown,
+  ArrowRightLeft,
   ArrowUp,
   Check,
   CloudUpload,
@@ -25,8 +26,11 @@ import {
   normalizeLandingShelves,
   readLegacyLocalBackup,
 } from '../services/archiveRepository'
+import { useRatingDisplayMode } from '../hooks/useRatingDisplayMode'
+import { acquireBodyScrollLock } from '../utils/bodyScrollLock'
 import { BACKFILL_GENRES, normalizePreferredGenres } from '../utils/backfillGenres'
 import { LANGUAGE_OPTIONS, normalizeLanguageCode } from '../utils/languages'
+import { setRatingDisplayPreference } from '../utils/ratings'
 import { copyShareText } from '../utils/shareLink'
 import { DeepCutLoader } from './DeepCutLoader'
 
@@ -47,6 +51,7 @@ export function SettingsModal({
   onClearArchive,
   onRestartOnboarding,
   onLaunchRapidBackfill,
+  onOpenMigration,
   onSignOut,
   onClose,
 }) {
@@ -70,6 +75,7 @@ export function SettingsModal({
   const [loadingSharedLists, setLoadingSharedLists] = useState(false)
   const [confirmRevokeId, setConfirmRevokeId] = useState(null)
   const fileInputRef = useRef(null)
+  const ratingDisplayMode = useRatingDisplayMode()
 
   const rawPreferredLanguages = settings?.preferredLanguages
   const preferredLanguages = useMemo(
@@ -124,6 +130,8 @@ export function SettingsModal({
   const avatarUrl = user?.user_metadata?.avatar_url || user?.user_metadata?.picture || ''
   const authProvider = user?.app_metadata?.provider === 'google' ? 'Google' : 'Email'
 
+  useEffect(() => acquireBodyScrollLock(), [])
+
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.key !== 'Escape') return
@@ -147,10 +155,8 @@ export function SettingsModal({
       onClose()
     }
     window.addEventListener('keydown', onKeyDown)
-    document.body.style.overflow = 'hidden'
     return () => {
       window.removeEventListener('keydown', onKeyDown)
-      document.body.style.overflow = ''
     }
   }, [onClose, confirmClear, confirmRevokeId])
 
@@ -461,6 +467,65 @@ export function SettingsModal({
                       <CloudUpload className="h-3.5 w-3.5 text-[#FF2A2A]" />
                     )}
                     <span>Import Local Browser Data to Cloud</span>
+                  </button>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border border-[#1A1A1A] bg-[#000000] p-3.5">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-white">Score Display Format</p>
+                  <p className="mt-0.5 text-[11px] text-[#888888]">
+                    Choose how optional scores appear beside verdicts (Letterboxd ★ or IMDb /10).
+                  </p>
+                </div>
+                <div className="flex shrink-0 gap-1.5">
+                  {[
+                    { id: 'stars', label: 'Stars (4.5★)' },
+                    { id: 'ten', label: '10-Point (9/10)' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setRatingDisplayPreference(opt.id)
+                        notify(
+                          opt.id === 'ten'
+                            ? 'Scores will display on a 10-point scale (e.g. 9/10).'
+                            : 'Scores will display as stars (e.g. 4.5★).'
+                        )
+                      }}
+                      className={`border px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
+                        ratingDisplayMode === opt.id
+                          ? 'border-[#FF2A2A] bg-[#140505] text-white'
+                          : 'border-[#242424] bg-[#000000] text-[#888888] hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {onOpenMigration && (
+                <div className="flex items-center justify-between gap-4 border border-[#1A1A1A] bg-[#000000] p-3.5">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <ArrowRightLeft className="h-3.5 w-3.5 shrink-0 text-[#FF2A2A]" />
+                      <p className="text-xs font-bold text-white">Import / Migrate Vault</p>
+                    </div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-[#888888]">
+                      Bring your Letterboxd, IMDb, or CSV library directly into DeepCut.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose()
+                      onOpenMigration()
+                    }}
+                    className="shrink-0 border border-[#242424] bg-[#000000] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:border-[#FF2A2A]"
+                  >
+                    Migrate
                   </button>
                 </div>
               )}
@@ -877,6 +942,33 @@ export function SettingsModal({
                   })}
                 </div>
               </div>
+
+              {onOpenMigration && (
+                <div className="flex items-center justify-between gap-4 border border-[#1A1A1A] bg-[#000000] p-4">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <ArrowRightLeft className="h-3.5 w-3.5 shrink-0 text-[#FF2A2A]" />
+                      <p className="text-xs font-bold text-white">
+                        Migrate from Letterboxd, IMDb &amp; More
+                      </p>
+                    </div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-[#888888]">
+                      Transfer years of watched films, ratings, reviews, watchlist &amp; lists into
+                      DeepCut in one go.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose()
+                      onOpenMigration()
+                    }}
+                    className="shrink-0 border border-[#FF2A2A] bg-[#E50914] px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#FF2A2A]"
+                  >
+                    Migrate
+                  </button>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <button

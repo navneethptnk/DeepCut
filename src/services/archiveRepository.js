@@ -1,6 +1,10 @@
 import { normalizePreferredGenres } from '../utils/backfillGenres'
 import { normalizeLanguageCode } from '../utils/languages'
-import { getRatingTier, migrateNumericRatingToTier } from '../utils/ratings'
+import {
+  getRatingTier,
+  migrateNumericRatingToTier,
+  normalizeUserRating,
+} from '../utils/ratings'
 import { requireSupabase } from './supabaseClient'
 
 const ARCHIVE_STORAGE_KEY = 'deepcut.archive.v1'
@@ -130,7 +134,34 @@ function safeParse(raw, fallback) {
   }
 }
 
+const RATING_TAG_PREFIX = '__dc_rating:'
+
+function extractUserRatingFromTags(rawTags) {
+  if (!Array.isArray(rawTags)) return { cleanTags: [], tagRating: null }
+  const cleanTags = []
+  let tagRating = null
+  for (const tag of rawTags) {
+    if (typeof tag !== 'string' || !tag) continue
+    if (tag.startsWith(RATING_TAG_PREFIX)) {
+      const parsed = normalizeUserRating(tag.slice(RATING_TAG_PREFIX.length))
+      if (parsed !== null) tagRating = parsed
+    } else {
+      cleanTags.push(tag)
+    }
+  }
+  return { cleanTags, tagRating }
+}
+
 export function normalizeItem(item, defaultMediaType = 'movie') {
+  const { cleanTags, tagRating } = extractUserRatingFromTags(item.customTags)
+  const explicitRating =
+    'userRating' in item
+      ? item.userRating
+      : 'user_rating' in item
+        ? item.user_rating
+        : tagRating
+  const userRating = normalizeUserRating(explicitRating)
+
   const tier = item.ratingTier
     ? getRatingTier(item.ratingTier).id
     : migrateNumericRatingToTier(item.personalRating)
@@ -163,12 +194,13 @@ export function normalizeItem(item, defaultMediaType = 'movie') {
         ? Number(item.tmdbRating)
         : null,
     ratingTier: tier,
+    userRating,
     cast: Array.isArray(item.cast) ? item.cast.filter(Boolean) : [],
     posterUrl: item.posterUrl || null,
     backdropCardUrl: item.backdropCardUrl || null,
     backdropHeroUrl: item.backdropHeroUrl || item.backdropCardUrl || null,
     memoryNote: String(item.memoryNote ?? ''),
-    customTags: Array.isArray(item.customTags) ? item.customTags.filter(Boolean) : [],
+    customTags: cleanTags,
     dateWatched: item.dateWatched ? String(item.dateWatched).trim() : '',
     addedAt:
       item.addedAt !== null && item.addedAt !== undefined && !Number.isNaN(Number(item.addedAt))
@@ -216,6 +248,10 @@ function mapRowToItem(row) {
 function mapItemToRow(section, listType, userId, item) {
   const defaultMediaType = section === 'games' ? 'game' : 'movie'
   const normalized = normalizeItem(item, defaultMediaType)
+  const tagsForDb =
+    normalized.userRating !== null
+      ? [...normalized.customTags, `${RATING_TAG_PREFIX}${normalized.userRating}`]
+      : normalized.customTags
 
   return {
     user_id: userId,
@@ -243,7 +279,7 @@ function mapItemToRow(section, listType, userId, item) {
     backdrop_card_url: normalized.backdropCardUrl,
     backdrop_hero_url: normalized.backdropHeroUrl,
     memory_note: normalized.memoryNote,
-    custom_tags: normalized.customTags,
+    custom_tags: tagsForDb,
     date_watched: normalized.dateWatched || null,
     added_at: normalized.addedAt,
     is_pinned_hero: listType === 'archive' ? normalized.isPinnedHero : false,

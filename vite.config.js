@@ -28,6 +28,16 @@ export default defineConfig({
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api\/steam/, ''),
       },
+      '/api/steam-store': {
+        target: 'https://store.steampowered.com',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api\/steam-store/, ''),
+      },
+      '/api/letterboxd': {
+        target: 'https://letterboxd.com',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api\/letterboxd/, ''),
+      },
     },
   },
 })

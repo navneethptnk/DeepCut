@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { ArrowLeft, Gamepad2, Plus, Search, Settings, X } from 'lucide-react'
 import { useBackHandler } from '../hooks/useBackHandler'
+import { useIsMobile } from '../hooks/useIsMobile'
 
 const CINEMA_TABS = [
   { id: 'all', label: 'All' },
@@ -36,8 +37,15 @@ export function Navbar({
   const [scrolled, setScrolled] = useState(false)
   const [hidden, setHidden] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
+  const isMobile = useIsMobile()
   const inputRef = useRef(null)
   const lastScrollY = useRef(0)
+
+  useEffect(() => {
+    const showNavbar = () => setHidden(false)
+    window.addEventListener('deepcut:show-navbar', showNavbar)
+    return () => window.removeEventListener('deepcut:show-navbar', showNavbar)
+  }, [])
 
   useEffect(() => {
     const handleScroll = () => {
@@ -79,6 +87,7 @@ export function Navbar({
 
   return (
     <header
+      inert={hidden || undefined}
       className={`fixed top-0 right-0 left-0 z-40 w-full pt-[env(safe-area-inset-top)] transition-all duration-400 ease-out ${
         hidden
           ? '-translate-y-full opacity-0 pointer-events-none'
@@ -90,7 +99,7 @@ export function Navbar({
       }`}
     >
       <div className="mx-auto flex h-14 max-w-[1680px] items-center justify-between gap-2 px-3 sm:h-[70px] sm:gap-4 sm:px-8 lg:px-12">
-        <div className="flex h-full min-w-0 items-center gap-4 lg:gap-8">
+        <div className="flex h-full min-w-0 items-center gap-3 lg:gap-6 xl:gap-8">
           <button
             type="button"
             onClick={() => {
@@ -119,7 +128,7 @@ export function Navbar({
           </button>
 
           {archiveCount > 0 && (
-            <nav className="hidden h-full items-center gap-1 lg:flex" aria-label="Archive Filters">
+            <nav className="no-scrollbar hidden h-full items-center gap-0.5 overflow-x-auto lg:flex xl:gap-1" aria-label="Archive Filters">
               {tabs.map((tab) => {
                 const active = activeTab === tab.id
                 return (
@@ -128,7 +137,7 @@ export function Navbar({
                     type="button"
                     data-tour={tab.id === 'categories' ? 'nav-categories' : undefined}
                     onClick={() => onTabChange(tab.id)}
-                    className={`relative flex h-full items-center px-3 text-sm font-medium transition-colors duration-200 focus:outline-none ${
+                    className={`relative flex h-full shrink-0 items-center whitespace-nowrap px-2.5 text-sm font-medium transition-colors duration-200 focus:outline-none xl:px-3 ${
                       active ? 'text-white' : 'text-[#B3B3B3] hover:text-white'
                     }`}
                   >
@@ -154,7 +163,7 @@ export function Navbar({
               type="button"
               data-tour="games-switch"
               onClick={() => onSectionChange('games')}
-              className={`h-8 items-center gap-1 border border-[#242424] bg-[#000000]/65 px-2 text-[11px] font-semibold text-[#D4D4D4] transition-colors duration-200 hover:border-[#FF2A2A] hover:text-white sm:h-9 sm:gap-1.5 sm:px-3 sm:text-xs ${
+              className={`h-8 shrink-0 items-center gap-1 whitespace-nowrap border border-[#242424] bg-[#000000]/65 px-2 text-[11px] font-semibold text-[#D4D4D4] transition-colors duration-200 hover:border-[#FF2A2A] hover:text-white sm:h-9 sm:gap-1.5 sm:px-3 sm:text-xs ${
                 showInput ? 'hidden sm:inline-flex' : 'inline-flex'
               }`}
             >
@@ -166,7 +175,7 @@ export function Navbar({
               type="button"
               data-tour="games-switch"
               onClick={() => onSectionChange('cinema')}
-              className={`h-8 items-center gap-1 border border-[#242424] bg-[#000000]/65 px-2 text-[11px] font-semibold text-[#D4D4D4] transition-colors duration-200 hover:border-[#FF2A2A] hover:text-white sm:h-9 sm:gap-1.5 sm:px-3 sm:text-xs ${
+              className={`h-8 shrink-0 items-center gap-1 whitespace-nowrap border border-[#242424] bg-[#000000]/65 px-2 text-[11px] font-semibold text-[#D4D4D4] transition-colors duration-200 hover:border-[#FF2A2A] hover:text-white sm:h-9 sm:gap-1.5 sm:px-3 sm:text-xs ${
                 showInput ? 'hidden sm:inline-flex' : 'inline-flex'
               }`}
             >
@@ -182,10 +191,10 @@ export function Navbar({
                   <motion.div
                     key="search-input"
                     initial={{ width: 34, opacity: 0.5 }}
-                    animate={{ width: 140, opacity: 1 }}
+                    animate={{ width: isMobile ? 140 : 210, opacity: 1 }}
                     exit={{ width: 34, opacity: 0 }}
                     transition={{ duration: 0.28, ease: EASE }}
-                    className="flex items-center overflow-hidden border border-[#FF2A2A] bg-[#000000]/80 px-2.5 py-1 sm:!w-[210px] sm:px-3 sm:py-1.5"
+                    className="flex items-center overflow-hidden border border-[#FF2A2A] bg-[#000000]/80 px-2.5 py-1 sm:px-3 sm:py-1.5"
                   >
                     <Search className="mr-1.5 h-3.5 w-3.5 shrink-0 text-[#B3B3B3] sm:mr-2 sm:h-4 sm:w-4" />
                     <input
@@ -240,7 +249,7 @@ export function Navbar({
             type="button"
             data-tour="add-trigger"
             onClick={onOpenAdd}
-            className="hidden items-center gap-1.5 border border-[#E50914] bg-[#E50914] px-4 py-2 text-sm font-semibold text-white transition-colors duration-200 hover:border-[#FF2A2A] hover:bg-[#FF2A2A] lg:flex"
+            className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap border border-[#E50914] bg-[#E50914] px-3.5 py-2 text-sm font-semibold text-white transition-colors duration-200 hover:border-[#FF2A2A] hover:bg-[#FF2A2A] lg:flex xl:px-4"
           >
             <Plus className="h-4 w-4 stroke-[2.5]" />
             <span>{isGames ? 'Add Game' : 'Add Title'}</span>

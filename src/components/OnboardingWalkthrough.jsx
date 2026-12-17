@@ -170,6 +170,8 @@ function OnboardingContent({ onClose }) {
   useEffect(() => {
     if (phase !== 'tour') return undefined
 
+    window.dispatchEvent(new CustomEvent('deepcut:show-navbar'))
+
     const step = TOUR_STEPS[stepIndex]
     const found = step ? findVisibleTarget(step.targets) : null
     if (found) {
@@ -225,7 +227,7 @@ function OnboardingContent({ onClose }) {
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         transition={{ duration: 0.22, ease: EASE }}
-        className="fixed inset-0 z-[60] flex items-center justify-center bg-[#000000]/85 px-4 py-6"
+        className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-[#000000]/85 px-4 py-6"
         role="dialog"
         aria-modal="true"
         aria-label="Welcome to DeepCut"
@@ -235,7 +237,7 @@ function OnboardingContent({ onClose }) {
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: 8 }}
           transition={{ duration: 0.28, ease: EASE }}
-          className="w-full max-w-md border border-[#242424] bg-[#000000] p-6 sm:p-8"
+          className="my-auto max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto border border-[#242424] bg-[#000000] p-6 sm:p-8"
         >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
@@ -305,7 +307,7 @@ function OnboardingContent({ onClose }) {
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         transition={{ duration: 0.22, ease: EASE }}
-        className="fixed inset-0 z-[60] flex items-center justify-center bg-[#000000]/85 px-4 py-6"
+        className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-[#000000]/85 px-4 py-6"
         role="dialog"
         aria-modal="true"
         aria-label="Walkthrough Complete"
@@ -315,7 +317,7 @@ function OnboardingContent({ onClose }) {
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: 8 }}
           transition={{ duration: 0.28, ease: EASE }}
-          className="w-full max-w-md border border-[#242424] bg-[#000000] p-6 sm:p-8"
+          className="my-auto max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto border border-[#242424] bg-[#000000] p-6 sm:p-8"
         >
           <div className="inline-flex h-10 w-10 items-center justify-center border border-emerald-500 bg-[#000000] text-emerald-400">
             <CheckCircle2 className="h-5 w-5" />
@@ -420,14 +422,15 @@ function OnboardingContent({ onClose }) {
         />
       )}
 
-      <motion.div
-        key={step.id}
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.24, ease: EASE }}
-        style={tooltipPos}
-        className="fixed z-10 overflow-y-auto border border-[#242424] bg-[#000000] p-4 sm:p-5"
-      >
+      <div style={tooltipPos} className="fixed z-10">
+        <motion.div
+          key={step.id}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.24, ease: EASE }}
+          style={{ maxHeight: tooltipPos.maxHeight }}
+          className="overflow-y-auto border border-[#242424] bg-[#000000] p-4 sm:p-5"
+        >
         <div className="flex items-center justify-between gap-2">
           <span className="font-mono text-[11px] font-semibold tracking-[0.12em] text-[#FF2A2A] uppercase">
             Step {stepIndex + 1} of {TOUR_STEPS.length}
@@ -519,7 +522,8 @@ function OnboardingContent({ onClose }) {
             </button>
           </div>
         </div>
-      </motion.div>
+        </motion.div>
+      </div>
     </motion.div>
   )
 }

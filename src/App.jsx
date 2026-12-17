@@ -12,6 +12,7 @@ import { DeepCutLoader } from './components/DeepCutLoader'
 import { DetailModal } from './components/DetailModal'
 import { EmptyState } from './components/EmptyState'
 import { HeroBillboard } from './components/HeroBillboard'
+import { MigrationModal } from './components/MigrationModal'
 import { MobileBottomNav } from './components/MobileBottomNav'
 import { Navbar } from './components/Navbar'
 import { OnboardingWalkthrough } from './components/OnboardingWalkthrough'
@@ -49,6 +50,7 @@ import {
 import { enrichGameMetadata } from './services/gameApi'
 import { enrichTitleMetadata } from './services/mediaApi'
 import { isSupabaseConfigured, supabase } from './services/supabaseClient'
+import { executeVaultMigration } from './services/vaultMigration'
 import {
   buildCategoryGroups,
   deriveItemCategories,
@@ -181,6 +183,7 @@ export function App() {
   const [touchSheetItemId, setTouchSheetItemId] = useState(null)
   const [addState, setAddState] = useState(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [migrationOpen, setMigrationOpen] = useState(false)
   const [isRapidBackfillOpen, setIsRapidBackfillOpen] = useState(false)
   const [isRapidBackfillKickstart, setIsRapidBackfillKickstart] = useState(false)
   const [onboardingOpen, setOnboardingOpen] = useState(false)
@@ -251,6 +254,7 @@ export function App() {
     setTouchSheetItemId(null)
     setAddState(null)
     setSettingsOpen(false)
+    setMigrationOpen(false)
     setIsRapidBackfillOpen(false)
     setIsRapidBackfillKickstart(false)
     setOnboardingOpen(false)
@@ -468,14 +472,36 @@ export function App() {
       }
     }
     const missingMedia = [...corruptedFirst, ...visiblePriority, ...restMissing]
-    if (missingMedia.length === 0) return
+    const missingBucket =
+      missingMedia.length === 0
+        ? activeBucketItems.filter(
+            (item) =>
+              !attemptedEnrichRef.current.has(`bucket:${item.id}`) &&
+              item.source !== 'manual' &&
+              !String(item.id || '').startsWith('manual:') &&
+              !item.posterUrl
+          )
+        : []
+
+    if (missingMedia.length === 0 && missingBucket.length === 0) return
+
+    const enrichingBucket = missingMedia.length === 0
+    const targetListType = enrichingBucket ? 'bucket_list' : 'archive'
+    const sourceItems = enrichingBucket ? activeBucketItems : activeItems
+    const poolToEnrich = enrichingBucket ? missingBucket : missingMedia
 
     enrichInFlightRef.current = true
     const enricher = isGames ? enrichGameMetadata : enrichTitleMetadata
     const targetSection = section
     const runUserId = userId
-    const setter = isGames ? setGamesArchive : setArchive
-    const batch = missingMedia.slice(0, 50)
+    const setter = enrichingBucket
+      ? isGames
+        ? setGamesBucketList
+        : setBucketList
+      : isGames
+        ? setGamesArchive
+        : setArchive
+    const batch = poolToEnrich.slice(0, enrichingBucket ? 25 : 50)
 
     ;(async () => {
       try {
@@ -486,13 +512,15 @@ export function App() {
           })
         )
         if (activeUserIdRef.current !== runUserId) return
-        batch.forEach((item) => attemptedEnrichRef.current.add(item.id))
+        batch.forEach((item) =>
+          attemptedEnrichRef.current.add(enrichingBucket ? `bucket:${item.id}` : item.id)
+        )
 
         const updatesById = new Map(updates.map((u) => [u.id, u.enriched]))
         const toSync = []
         const defaultMediaType = targetSection === 'games' ? 'game' : 'movie'
 
-        for (const entry of activeItems) {
+        for (const entry of sourceItems) {
           if (entry.source === 'manual' || String(entry.id || '').startsWith('manual:')) continue
           const match = updatesById.get(entry.id)
           if (
@@ -514,16 +542,16 @@ export function App() {
         if (toSync.length > 0) {
           const syncedById = new Map(toSync.map((c) => [c.id, c]))
           setter((current) => current.map((entry) => syncedById.get(entry.id) || entry))
-          await upsertVaultBatch(targetSection, 'archive', runUserId, toSync).catch(() => {})
+          await upsertVaultBatch(targetSection, targetListType, runUserId, toSync).catch(() => {})
         }
       } finally {
         enrichInFlightRef.current = false
-        if (activeUserIdRef.current === runUserId && missingMedia.length > batch.length) {
+        if (activeUserIdRef.current === runUserId && poolToEnrich.length > batch.length) {
           setEnrichTick((n) => n + 1)
         }
       }
     })()
-  }, [activeItems, isGames, section, settings, userId, hydratedUserId, enrichTick])
+  }, [activeItems, activeBucketItems, isGames, section, settings, userId, hydratedUserId, enrichTick])
 
   const existingIds = useMemo(() => new Set(activeItems.map((item) => item.id)), [activeItems])
   const existingBucketIds = useMemo(
@@ -1010,17 +1038,22 @@ export function App() {
 
   const handleRefreshMetadata = async (item) => {
     if (!userId || !item || item.source === 'manual') return
-    const targetSection = item.mediaType === 'game' ? 'games' : 'cinema'
-    const defaultMediaType = targetSection === 'games' ? 'game' : 'movie'
-    const setter = targetSection === 'games' ? setGamesArchive : setArchive
+    const resolved = resolveVaultEntry(item.id)
+    const targetSection = resolved?.targetSection || (item.mediaType === 'game' ? 'games' : 'cinema')
+    const listType = resolved?.listType || 'archive'
+    const defaultMediaType = resolved?.defaultMediaType || (targetSection === 'games' ? 'game' : 'movie')
+    const setter = resolved?.setter || (targetSection === 'games' ? setGamesArchive : setArchive)
     const enricher = targetSection === 'games' ? enrichGameMetadata : enrichTitleMetadata
 
     const refreshed = await enricher(item, settings, { force: true })
-    const normalized = normalizeItem(refreshed, defaultMediaType)
-    setter((prev) => applyUpsertToList(prev, normalized, defaultMediaType, true))
+    const normalized = normalizeItem(
+      { ...refreshed, isPinnedHero: listType === 'archive' ? refreshed.isPinnedHero : false },
+      defaultMediaType
+    )
+    setter((prev) => applyUpsertToList(prev, normalized, defaultMediaType, listType === 'archive'))
     showToast(`Refreshed artwork & metadata for "${normalized.title}".`)
 
-    await upsertVaultItem(targetSection, 'archive', userId, normalized).catch(() => {
+    await upsertVaultItem(targetSection, listType, userId, normalized).catch(() => {
       showToast('Could not sync refreshed metadata.')
     })
   }
@@ -1092,6 +1125,7 @@ export function App() {
                   ...liveEntry,
                   ...merged,
                   ratingTier: liveEntry.ratingTier,
+                  userRating: liveEntry.userRating,
                   memoryNote: liveEntry.memoryNote,
                   customTags: liveEntry.customTags,
                   dateWatched: liveEntry.dateWatched,
@@ -1394,6 +1428,49 @@ export function App() {
     }
   }
 
+  const handleExecuteMigration = async ({
+    parsed,
+    partitioned,
+    duplicateMode,
+    selectedPlaylistIds,
+    onProgress,
+  }) => {
+    if (!userId) throw new Error('You must be signed in to migrate your vault.')
+    const res = await executeVaultMigration({
+      userId,
+      parsed,
+      partitioned,
+      existingItems: {
+        archive,
+        gamesArchive,
+        bucketList,
+        gamesBucketList,
+      },
+      duplicateMode,
+      selectedPlaylistIds,
+      onProgress,
+    })
+
+    if (res.savedCinema.length) {
+      setArchive((prev) => applyBatchToList(prev, res.savedCinema, 'movie', false))
+    }
+    if (res.savedGames.length) {
+      setGamesArchive((prev) => applyBatchToList(prev, res.savedGames, 'game', false))
+    }
+    if (res.savedCinemaBucket.length) {
+      setBucketList((prev) => applyBatchToList(prev, res.savedCinemaBucket, 'movie', false))
+    }
+    if (res.savedGamesBucket.length) {
+      setGamesBucketList((prev) => applyBatchToList(prev, res.savedGamesBucket, 'game', false))
+    }
+    if (res.createdPlaylists.length) {
+      setPlaylists((prev) => [...res.createdPlaylists, ...prev])
+    }
+    setHeroOverrideId(null)
+    setEnrichTick((n) => n + 1)
+    return res
+  }
+
   const handleSignOut = async () => {
     if (!supabase) return
     const { error } = await supabase.auth.signOut()
@@ -1498,6 +1575,7 @@ export function App() {
   )
   useBackHandler(isAuthenticatedReady && Boolean(addState), () => setAddState(null), 30)
   useBackHandler(isAuthenticatedReady && settingsOpen, () => setSettingsOpen(false), 30)
+  useBackHandler(isAuthenticatedReady && migrationOpen, () => setMigrationOpen(false), 30)
   useBackHandler(isAuthenticatedReady && isRapidBackfillOpen, handleCloseRapidBackfill, 30)
   useBackHandler(
     isAuthenticatedReady && Boolean(activeTouchSheetItem),
@@ -1605,6 +1683,7 @@ export function App() {
           <EmptyState
             section={section}
             onAddFirst={() => setAddState({ bucket: false })}
+            onOpenMigration={() => setMigrationOpen(true)}
           />
           <BucketListSection
             items={activeBucketItems}
@@ -1931,8 +2010,23 @@ export function App() {
               setIsRapidBackfillKickstart(false)
               setIsRapidBackfillOpen(true)
             }}
+            onOpenMigration={() => setMigrationOpen(true)}
             onSignOut={handleSignOut}
             onClose={() => setSettingsOpen(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {migrationOpen && (
+          <MigrationModal
+            userId={userId}
+            archive={archive}
+            gamesArchive={gamesArchive}
+            bucketList={bucketList}
+            gamesBucketList={gamesBucketList}
+            onExecuteMigration={handleExecuteMigration}
+            onClose={() => setMigrationOpen(false)}
           />
         )}
       </AnimatePresence>

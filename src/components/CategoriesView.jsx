@@ -214,7 +214,7 @@ export function CategoriesView({
           setAllVisibleCount((prev) => prev + ALL_TITLES_PAGE_SIZE)
         }
       },
-      { rootMargin: '0px' }
+      { rootMargin: '240px' }
     )
     observer.observe(el)
     return () => observer.disconnect()
@@ -379,7 +379,7 @@ export function CategoriesView({
           setVisibleGridCount((prev) => prev + CATEGORY_GRID_PAGE_SIZE)
         }
       },
-      { rootMargin: '0px' }
+      { rootMargin: '240px' }
     )
     observer.observe(el)
     return () => observer.disconnect()
@@ -395,7 +395,7 @@ export function CategoriesView({
           setVisibleRowCount((prev) => prev + ROW_STEP)
         }
       },
-      { rootMargin: '0px' }
+      { rootMargin: '240px' }
     )
     observer.observe(el)
     return () => observer.disconnect()
@@ -408,6 +408,7 @@ export function CategoriesView({
     else if (group.isStudio) setSelectedStudio(group.name)
     else if (group.isFranchise) setSelectedFranchise(group.name)
     else setSelectedGenres([group.name])
+    window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   const handleSavePlaylist = async ({ id, name, itemIds }) => {
@@ -426,6 +427,8 @@ export function CategoriesView({
       await onDeletePlaylist?.(playlistId)
       if (activePlaylistId === playlistId) setActivePlaylistId(null)
       setConfirmDeletePlaylistId(null)
+    } catch (err) {
+      onToast?.(err?.message || 'Could not delete playlist.')
     } finally {
       setDeletingPlaylistId(null)
     }
@@ -594,6 +597,7 @@ export function CategoriesView({
                 <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto overscroll-x-contain sm:flex-wrap sm:overflow-visible">
                   <button
                     type="button"
+                    aria-pressed={allVerdict === 'all'}
                     onClick={() => {
                       setAllVerdict('all')
                       setAllVisibleCount(ALL_TITLES_PAGE_SIZE)
@@ -612,6 +616,7 @@ export function CategoriesView({
                       <button
                         key={tier.id}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => {
                           setAllVerdict(tier.id)
                           setAllVisibleCount(ALL_TITLES_PAGE_SIZE)
@@ -648,6 +653,7 @@ export function CategoriesView({
                       <button
                         key={opt.id}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => {
                           setAllMediaOrPlatform(opt.id)
                           setAllVisibleCount(ALL_TITLES_PAGE_SIZE)
@@ -735,7 +741,11 @@ export function CategoriesView({
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => setSortOrder(opt.id)}
+                      onClick={() => {
+                        setSortOrder(opt.id)
+                        setVisibleGridCount(CATEGORY_GRID_PAGE_SIZE)
+                        setVisibleRowCount(INITIAL_ROWS)
+                      }}
                       aria-pressed={active}
                       className={`inline-flex items-center gap-1 border-r border-[#1A1A1A] px-2.5 py-1.5 text-[11px] font-semibold transition-colors last:border-r-0 ${
                         active
@@ -769,7 +779,11 @@ export function CategoriesView({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setSelectedIndustries([])}
+                  aria-pressed={selectedIndustries.length === 0}
+                  onClick={() => {
+                    setSelectedIndustries([])
+                    setVisibleGridCount(CATEGORY_GRID_PAGE_SIZE)
+                  }}
                   className={`shrink-0 whitespace-nowrap border px-2.5 py-1 text-xs font-medium transition-colors ${
                     selectedIndustries.length === 0
                       ? 'border-[#FF2A2A] bg-[#140505] text-white'
@@ -785,7 +799,10 @@ export function CategoriesView({
                       key={group.name}
                       type="button"
                       aria-pressed={active}
-                      onClick={() => setSelectedIndustries((prev) => toggleInList(prev, group.name))}
+                      onClick={() => {
+                        setSelectedIndustries((prev) => toggleInList(prev, group.name))
+                        setVisibleGridCount(CATEGORY_GRID_PAGE_SIZE)
+                      }}
                       className={`shrink-0 whitespace-nowrap border px-2.5 py-1 text-xs font-medium transition-colors ${
                         active
                           ? 'border-[#FF2A2A] bg-[#140505] text-white'
@@ -811,7 +828,10 @@ export function CategoriesView({
                       key={group.name}
                       type="button"
                       aria-pressed={active}
-                      onClick={() => setSelectedGenres((prev) => toggleInList(prev, group.name))}
+                      onClick={() => {
+                        setSelectedGenres((prev) => toggleInList(prev, group.name))
+                        setVisibleGridCount(CATEGORY_GRID_PAGE_SIZE)
+                      }}
                       className={`shrink-0 whitespace-nowrap border px-2.5 py-1 text-xs font-medium transition-colors ${
                         active
                           ? 'border-[#FF2A2A] bg-[#140505] text-white'
@@ -837,9 +857,10 @@ export function CategoriesView({
                       key={studio.name}
                       type="button"
                       aria-pressed={active}
-                      onClick={() =>
+                      onClick={() => {
                         setSelectedStudio((prev) => (prev === studio.name ? '' : studio.name))
-                      }
+                        setVisibleGridCount(CATEGORY_GRID_PAGE_SIZE)
+                      }}
                       className={`shrink-0 whitespace-nowrap border px-2.5 py-1 text-xs font-medium transition-colors ${
                         active
                           ? 'border-[#FF2A2A] bg-[#140505] text-white'
@@ -865,11 +886,12 @@ export function CategoriesView({
                       key={franchise.name}
                       type="button"
                       aria-pressed={active}
-                      onClick={() =>
+                      onClick={() => {
                         setSelectedFranchise((prev) =>
                           prev === franchise.name ? '' : franchise.name
                         )
-                      }
+                        setVisibleGridCount(CATEGORY_GRID_PAGE_SIZE)
+                      }}
                       className={`shrink-0 whitespace-nowrap border px-2.5 py-1 text-xs font-medium transition-colors ${
                         active
                           ? 'border-[#FF2A2A] bg-[#140505] text-white'
@@ -1153,7 +1175,10 @@ export function CategoriesView({
                     >
                       <button
                         type="button"
-                        onClick={() => setActivePlaylistId(pl.id)}
+                        onClick={() => {
+                          setActivePlaylistId(pl.id)
+                          window.scrollTo({ top: 0, behavior: 'smooth' })
+                        }}
                         className="group text-left"
                       >
                         <div className="flex items-baseline justify-between gap-2">
@@ -1169,21 +1194,20 @@ export function CategoriesView({
                         <div className="mt-3 grid grid-cols-4 gap-1.5">
                           {previewItems.length > 0 ? (
                             previewItems.map((entry) => {
-                              const thumb =
-                                buildOrderedArtworkSources(
-                                  [entry.posterUrl, entry.backdropCardUrl],
-                                  'poster',
-                                  section,
-                                  entry
-                                )[0] || null
+                              const thumbSources = buildOrderedArtworkSources(
+                                [entry.posterUrl, entry.backdropCardUrl],
+                                'poster',
+                                section,
+                                entry
+                              )
                               return (
                                 <div
                                   key={entry.id}
                                   className="aspect-[2/3] overflow-hidden border border-[#1A1A1A] bg-[#050505]"
                                 >
                                   <CinemaImage
-                                    src={thumb}
-                                    fallbackSrc={entry.backdropCardUrl}
+                                    src={thumbSources[0] || null}
+                                    fallbackSrc={thumbSources.slice(1)}
                                     alt={entry.title}
                                     expectedOrientation="portrait"
                                     className="h-full w-full"
@@ -1203,8 +1227,11 @@ export function CategoriesView({
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => setActivePlaylistId(pl.id)}
-                            className="border border-[#242424] bg-[#000000] px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:border-[#FF2A2A]"
+                            onClick={() => {
+                              setActivePlaylistId(pl.id)
+                              window.scrollTo({ top: 0, behavior: 'smooth' })
+                            }}
+                            className="border border-[#242424] bg-[#000000] px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors hover:border-[#FF2A2A]"
                           >
                             Open
                           </button>
@@ -1217,7 +1244,7 @@ export function CategoriesView({
                                   items: pl.resolvedItems,
                                 })
                               }
-                              className="inline-flex items-center gap-1 border border-[#242424] bg-[#000000] px-2.5 py-1 text-[11px] font-semibold text-[#CCCCCC] transition-colors hover:border-[#FF2A2A] hover:text-white"
+                              className="inline-flex items-center gap-1 border border-[#242424] bg-[#000000] px-2.5 py-1.5 text-[11px] font-semibold text-[#CCCCCC] transition-colors hover:border-[#FF2A2A] hover:text-white"
                             >
                               <Share2 className="h-3 w-3 text-[#FF2A2A]" />
                               <span>Share List</span>
@@ -1230,9 +1257,9 @@ export function CategoriesView({
                             type="button"
                             onClick={() => setPlaylistEditorTarget(pl)}
                             aria-label={`Edit ${pl.name}`}
-                            className="flex h-7 w-7 items-center justify-center border border-[#242424] bg-[#000000] text-[#999999] transition-colors hover:border-[#FF2A2A] hover:text-white"
+                            className="flex h-8 w-8 items-center justify-center border border-[#242424] bg-[#000000] text-[#999999] transition-colors hover:border-[#FF2A2A] hover:text-white"
                           >
-                            <PenLine className="h-3 w-3" />
+                            <PenLine className="h-3.5 w-3.5" />
                           </button>
 
                           {!isConfirmingDelete ? (
@@ -1240,24 +1267,24 @@ export function CategoriesView({
                               type="button"
                               onClick={() => setConfirmDeletePlaylistId(pl.id)}
                               aria-label={`Delete ${pl.name}`}
-                              className="flex h-7 w-7 items-center justify-center border border-[#242424] bg-[#000000] text-[#777777] transition-colors hover:border-[#FF2A2A] hover:text-[#FF8A8A]"
+                              className="flex h-8 w-8 items-center justify-center border border-[#242424] bg-[#000000] text-[#777777] transition-colors hover:border-[#FF2A2A] hover:text-[#FF8A8A]"
                             >
-                              <Trash2 className="h-3 w-3" />
+                              <Trash2 className="h-3.5 w-3.5" />
                             </button>
                           ) : (
-                            <div className="flex items-center gap-1">
+                            <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
                                 disabled={deletingPlaylistId === pl.id}
                                 onClick={() => handleConfirmDeletePlaylist(pl.id)}
-                                className="border border-[#FF2A2A] bg-[#E50914] px-2 py-1 text-[10px] font-bold text-white hover:bg-[#FF2A2A] disabled:opacity-50"
+                                className="border border-[#FF2A2A] bg-[#E50914] px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#FF2A2A] disabled:opacity-50"
                               >
                                 Delete
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeletePlaylistId(null)}
-                                className="border border-[#242424] px-2 py-1 text-[10px] text-[#B3B3B3] hover:text-white"
+                                className="border border-[#242424] px-2.5 py-1.5 text-[11px] text-[#B3B3B3] hover:text-white"
                               >
                                 Cancel
                               </button>

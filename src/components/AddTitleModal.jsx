@@ -20,7 +20,9 @@ import { useVoiceInput } from '../hooks/useVoiceInput'
 import { enrichGameMetadata, fetchGameDetails, searchGames } from '../services/gameApi'
 import { enrichTitleMetadata, fetchTitleDetails, searchTitles } from '../services/mediaApi'
 import { LANGUAGE_OPTIONS } from '../utils/languages'
-import { RATING_TIERS } from '../utils/ratings'
+import { acquireBodyScrollLock } from '../utils/bodyScrollLock'
+import { getLocalIsoDate } from '../utils/date'
+import { mapUserRatingToTier, RATING_TIERS } from '../utils/ratings'
 import {
   createManualClientId,
   isResolvableExternalPageUrl,
@@ -31,6 +33,7 @@ import { parseVoiceFillTranscript } from '../utils/voiceParser'
 import { CinemaImage } from './CinemaImage'
 import { DeepCutLoader } from './DeepCutLoader'
 import { ImageUrlField } from './ImageUrlField'
+import { StarRatingPicker } from './StarRatingPicker'
 import { VerdictSelector } from './VerdictSelector'
 
 const EASE = [0.22, 1, 0.36, 1]
@@ -126,6 +129,7 @@ export function AddTitleModal({
   const [saveToBucket, setSaveToBucket] = useState(initialBucketMode)
 
   const [ratingTier, setRatingTier] = useState('go_for_it')
+  const [userRating, setUserRating] = useState(null)
   const [dateWatched, setDateWatched] = useState('')
   const [memoryNote, setMemoryNote] = useState('')
   const [customTags, setCustomTags] = useState([])
@@ -164,6 +168,7 @@ export function AddTitleModal({
   const resetManualAndLoggingState = useCallback(() => {
     setSaveToBucket(initialBucketMode)
     setRatingTier('go_for_it')
+    setUserRating(null)
     setDateWatched('')
     setMemoryNote('')
     setCustomTags([])
@@ -215,11 +220,11 @@ export function AddTitleModal({
   }
 
   useEffect(() => {
+    const releaseScrollLock = acquireBodyScrollLock()
     const onKeyDown = (e) => {
       if (e.key === 'Escape') handleRequestClose()
     }
     window.addEventListener('keydown', onKeyDown)
-    document.body.style.overflow = 'hidden'
     searchInputRef.current?.focus({ preventScroll: true })
 
     const vv = window.visualViewport
@@ -238,7 +243,7 @@ export function AddTitleModal({
 
     return () => {
       window.removeEventListener('keydown', onKeyDown)
-      document.body.style.overflow = ''
+      releaseScrollLock()
       if (vv) {
         vv.removeEventListener('resize', syncViewport)
         vv.removeEventListener('scroll', syncViewport)
@@ -448,6 +453,7 @@ export function AddTitleModal({
       let itemToSave = {
         ...selectedDetail,
         ratingTier,
+        userRating: saveToBucket ? null : userRating,
         dateWatched,
         memoryNote: memoryNote.trim(),
         customTags: finalTags,
@@ -564,6 +570,7 @@ export function AddTitleModal({
         overview: manualOverview.trim(),
         tmdbRating: null,
         ratingTier: saveToBucket ? 'go_for_it' : ratingTier,
+        userRating: saveToBucket ? null : userRating,
         posterUrl: poster,
         backdropCardUrl: backdrop,
         backdropHeroUrl: backdrop,
@@ -611,8 +618,21 @@ export function AddTitleModal({
           <label className="mb-2 block text-xs font-medium text-[#B3B3B3]">Your Verdict *</label>
           <VerdictSelector
             value={ratingTier}
-            onChange={setRatingTier}
+            onChange={(nextTier) => {
+              setRatingTier(nextTier)
+              if (userRating !== null && mapUserRatingToTier(userRating) !== nextTier) {
+                setUserRating(null)
+              }
+            }}
             layoutId="add-verdict-pill"
+          />
+          <StarRatingPicker
+            value={userRating}
+            onChange={(nextRating) => {
+              setUserRating(nextRating)
+              const mapped = mapUserRatingToTier(nextRating)
+              if (mapped) setRatingTier(mapped)
+            }}
           />
         </div>
       )}
@@ -682,7 +702,7 @@ export function AddTitleModal({
                 />
                 <button
                   type="button"
-                  onClick={() => setDateWatched(new Date().toISOString().slice(0, 10))}
+                  onClick={() => setDateWatched(getLocalIsoDate())}
                   className="border border-[#242424] bg-[#000000] px-2.5 py-1.5 text-xs font-medium text-[#CCCCCC] hover:border-[#FF2A2A] hover:text-white"
                 >
                   Today
@@ -1395,7 +1415,9 @@ export function AddTitleModal({
                     <button
                       key={opt.id}
                       type="button"
+                      aria-pressed={searchScope === opt.id}
                       onClick={() => {
+                        if (searchScope === opt.id) return
                         setSearchScope(opt.id)
                         if (query.trim()) setSearching(true)
                       }}

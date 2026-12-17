@@ -118,7 +118,7 @@ export function SharedListView({
           <button
             type="button"
             onClick={onExitList}
-            className="inline-flex items-center gap-1.5 border border-[#242424] bg-[#000000] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:border-[#FF2A2A]"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border border-[#242424] bg-[#000000] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:border-[#FF2A2A]"
           >
             {isAuthenticated ? (
               <>
@@ -179,6 +179,7 @@ export function SharedListView({
               <div className="mt-4 flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
+                  aria-pressed={verdictFilter === 'all'}
                   onClick={() => setVerdictFilter('all')}
                   className={`border px-2.5 py-1 text-xs font-semibold transition-colors ${
                     verdictFilter === 'all'
@@ -197,6 +198,7 @@ export function SharedListView({
                       <button
                         key={tier.id}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => setVerdictFilter(tier.id)}
                         className={`inline-flex items-center gap-1.5 border px-2.5 py-1 text-xs font-semibold transition-colors ${
                           active
@@ -229,7 +231,12 @@ export function SharedListView({
                     mediaSection,
                     item
                   )
-                  const itemKey = `${item.title}-${item.releaseYear}-${idx}`
+                  const itemKey =
+                    item.id ||
+                    (item.externalId
+                      ? `${item.mediaType || 'movie'}:${item.externalId}`
+                      : `${item.mediaType || 'movie'}:${String(item.title || '').toLowerCase()}:${item.releaseYear || 'na'}`)
+                  const reactKey = `${itemKey}-${idx}`
                   const inArchive =
                     isAuthenticated && viewerArchive.some((e) => matchesVaultEntry(item, e))
                   const inBucket =
@@ -256,7 +263,7 @@ export function SharedListView({
 
                   return (
                     <article
-                      key={itemKey}
+                      key={reactKey}
                       className="flex flex-col border border-[#1A1A1A] bg-[#000000]"
                     >
                       <div className="relative aspect-[2/3] w-full overflow-hidden border-b border-[#1A1A1A]">

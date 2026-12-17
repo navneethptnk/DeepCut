@@ -2,6 +2,8 @@ import { useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { Bookmark, Check, LogIn, Plus, Sparkles, X } from 'lucide-react'
 import { getRatingTier } from '../utils/ratings'
+import { buildOrderedArtworkSources } from '../utils/mediaAspect'
+import { acquireBodyScrollLock } from '../utils/bodyScrollLock'
 import { CinemaImage } from './CinemaImage'
 
 const EASE = [0.22, 1, 0.36, 1]
@@ -18,14 +20,14 @@ export function SharedRecommendationModal({
   const isGame = item.mediaType === 'game'
 
   useEffect(() => {
+    const releaseScrollLock = acquireBodyScrollLock()
     const onKeyDown = (e) => {
       if (e.key === 'Escape') onDismiss()
     }
     window.addEventListener('keydown', onKeyDown)
-    document.body.style.overflow = 'hidden'
     return () => {
       window.removeEventListener('keydown', onKeyDown)
-      document.body.style.overflow = ''
+      releaseScrollLock()
     }
   }, [onDismiss])
 
@@ -46,7 +48,7 @@ export function SharedRecommendationModal({
       exit={{ opacity: 0 }}
       transition={{ duration: 0.22, ease: EASE }}
       onClick={onDismiss}
-      className="fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto overscroll-contain bg-[#000000]/88 px-2.5 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-4 sm:items-center sm:px-6 sm:py-10"
+      className="fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto overscroll-contain bg-[#000000]/88 px-2.5 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-[calc(env(safe-area-inset-bottom)+1rem)] sm:items-center sm:px-6 sm:py-10"
     >
       <motion.div
         initial={{ opacity: 0, y: 14 }}
@@ -76,12 +78,23 @@ export function SharedRecommendationModal({
 
         <div className="p-4 sm:p-6">
           <div className="flex gap-4">
-            <CinemaImage
-              src={item.posterUrl || item.backdropCardUrl}
-              fallbackSrc={item.backdropCardUrl}
-              alt={item.title}
-              className="aspect-[2/3] w-24 shrink-0 border border-[#1A1A1A] sm:w-28"
-            />
+            {(() => {
+              const posterSources = buildOrderedArtworkSources(
+                [item.posterUrl, item.backdropCardUrl],
+                'poster',
+                item.mediaType === 'game' ? 'games' : 'cinema',
+                item
+              )
+              return (
+                <CinemaImage
+                  src={posterSources[0] || null}
+                  fallbackSrc={posterSources.slice(1)}
+                  alt={item.title}
+                  expectedOrientation="portrait"
+                  className="aspect-[2/3] w-24 shrink-0 border border-[#1A1A1A] sm:w-28"
+                />
+              )
+            })()}
             <div className="min-w-0 flex-1">
               <p className="text-xs text-[#888888]">{metaLine}</p>
               <h2 className="mt-1 font-display text-xl leading-tight font-extrabold text-white sm:text-2xl">
@@ -95,7 +108,7 @@ export function SharedRecommendationModal({
                   <span className={`h-1.5 w-1.5 ${tier.dotClass}`} />
                   {tier.label}
                 </span>
-                {item.genres.length > 0 && (
+                {item.genres?.length > 0 && (
                   <span className="text-xs text-[#777777]">
                     {item.genres.slice(0, 3).join(' · ')}
                   </span>

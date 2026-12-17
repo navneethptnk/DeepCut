@@ -9,6 +9,14 @@
       "destination": "https://store.steampowered.com/api/:path*"
     },
     {
+      "source": "/api/steam-store/:path*",
+      "destination": "https://store.steampowered.com/:path*"
+    },
+    {
+      "source": "/api/letterboxd/:path*",
+      "destination": "https://letterboxd.com/:path*"
+    },
+    {
       "source": "/s",
       "destination": "/api/share"
     },

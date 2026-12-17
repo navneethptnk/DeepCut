@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import { AlertCircle, Check, ListPlus, Search, X } from 'lucide-react'
+import { acquireBodyScrollLock } from '../utils/bodyScrollLock'
 import { buildOrderedArtworkSources } from '../utils/mediaAspect'
 import { getRatingTier } from '../utils/ratings'
 import { CinemaImage } from './CinemaImage'
@@ -17,27 +18,39 @@ export function PlaylistEditorModal({
 }) {
   const isEditing = Boolean(initialPlaylist?.id)
   const [name, setName] = useState(initialPlaylist?.name || '')
-  const [selectedIds, setSelectedIds] = useState(() =>
-    Array.isArray(initialPlaylist?.itemIds) ? [...initialPlaylist.itemIds] : []
-  )
+  const [selectedIds, setSelectedIds] = useState(() => {
+    if (!Array.isArray(initialPlaylist?.itemIds)) return []
+    const validItemIds = new Set(items.map((item) => item.id))
+    return Array.from(new Set(initialPlaylist.itemIds.filter((id) => validItemIds.has(id))))
+  })
   const [query, setQuery] = useState('')
   const [saving, setSaving] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
+  const onCloseRef = useRef(onClose)
+  const savingRef = useRef(saving)
+
+  useEffect(() => {
+    onCloseRef.current = onClose
+  }, [onClose])
+
+  useEffect(() => {
+    savingRef.current = saving
+  }, [saving])
 
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
         e.stopImmediatePropagation()
-        onClose()
+        if (!savingRef.current) onCloseRef.current?.()
       }
     }
     window.addEventListener('keydown', onKeyDown, true)
-    document.body.style.overflow = 'hidden'
+    const releaseScrollLock = acquireBodyScrollLock()
     return () => {
       window.removeEventListener('keydown', onKeyDown, true)
-      document.body.style.overflow = ''
+      releaseScrollLock()
     }
-  }, [onClose])
+  }, [])
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds])
 
@@ -96,7 +109,9 @@ export function PlaylistEditorModal({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2, ease: EASE }}
-      onClick={onClose}
+      onClick={() => {
+        if (!saving) onClose()
+      }}
       className="fixed inset-0 z-[65] flex items-start justify-center overflow-y-auto overscroll-contain bg-[#000000]/85 px-3 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-[calc(env(safe-area-inset-bottom)+0.75rem)] sm:items-center sm:px-6 sm:py-8"
     >
       <motion.div
@@ -119,9 +134,12 @@ export function PlaylistEditorModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            disabled={saving}
+            onClick={() => {
+              if (!saving) onClose()
+            }}
             aria-label="Close playlist editor"
-            className="flex h-8 w-8 items-center justify-center border border-[#242424] bg-[#000000] text-[#888888] transition-colors hover:border-[#FF2A2A] hover:text-white"
+            className="flex h-8 w-8 items-center justify-center border border-[#242424] bg-[#000000] text-[#888888] transition-colors hover:border-[#FF2A2A] hover:text-white disabled:opacity-40"
           >
             <X className="h-4 w-4" />
           </button>
@@ -181,6 +199,7 @@ export function PlaylistEditorModal({
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
+                  aria-label="Filter archived titles"
                   placeholder="Filter your archived titles..."
                   className="w-full border border-[#242424] bg-[#000000] py-1.5 pr-8 pl-8 text-base text-white placeholder-[#555555] focus:border-[#FF2A2A] focus:outline-none sm:text-sm"
                 />
@@ -207,13 +226,12 @@ export function PlaylistEditorModal({
                   filteredItems.map((item) => {
                     const checked = selectedSet.has(item.id)
                     const tier = getRatingTier(item.ratingTier)
-                    const thumb =
-                      buildOrderedArtworkSources(
-                        [item.posterUrl, item.backdropCardUrl],
-                        'poster',
-                        mediaSection,
-                        item
-                      )[0] || null
+                    const thumbSources = buildOrderedArtworkSources(
+                      [item.posterUrl, item.backdropCardUrl],
+                      'poster',
+                      mediaSection,
+                      item
+                    )
 
                     return (
                       <button
@@ -239,9 +257,9 @@ export function PlaylistEditorModal({
                         </span>
 
                         <CinemaImage
-                          src={thumb}
-                          fallbackSrc={item.backdropCardUrl}
-                          alt={item.title}
+                          src={thumbSources[0] || null}
+                          fallbackSrc={thumbSources.slice(1)}
+                          alt=""
                           expectedOrientation="portrait"
                           className="aspect-[2/3] w-8 shrink-0 border border-[#1A1A1A]"
                         />
@@ -265,7 +283,7 @@ export function PlaylistEditorModal({
                         <span
                           className={`h-2 w-2 shrink-0 ${tier.dotClass}`}
                           title={tier.label}
-                          aria-label={tier.label}
+                          aria-hidden="true"
                         />
                       </button>
                     )
@@ -278,8 +296,11 @@ export function PlaylistEditorModal({
           <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-[#1A1A1A] px-5 py-3.5">
             <button
               type="button"
-              onClick={onClose}
-              className="border border-[#2A2A2A] bg-[#000000] px-4 py-2 text-xs font-semibold text-[#B3B3B3] hover:text-white"
+              disabled={saving}
+              onClick={() => {
+                if (!saving) onClose()
+              }}
+              className="border border-[#2A2A2A] bg-[#000000] px-4 py-2 text-xs font-semibold text-[#B3B3B3] hover:text-white disabled:opacity-40"
             >
               Cancel
             </button>

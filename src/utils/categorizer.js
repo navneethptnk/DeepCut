@@ -117,7 +117,7 @@ const SUBGENRE_RULES = [
       'long-buried secret',
       'whodunit',
       'investigat',
-      'missing',
+      'missing person',
       'clues',
       'conspiracy',
     ],
@@ -154,7 +154,7 @@ const SUBGENRE_RULES = [
       'sandworm',
       'starship',
       'extraterrestrial',
-      'empire',
+      'galactic empire',
     ],
   },
   {
@@ -211,7 +211,7 @@ const SUBGENRE_RULES = [
       'biopic',
       'character study',
       'tragedy',
-      'family',
+      'family drama',
       'historical',
       'coming-of-age',
     ],
@@ -774,14 +774,26 @@ export function isAnyStudioCategory(categoryName) {
   return STUDIO_SET.has(categoryName) || ALL_GAME_STUDIOS_SET.has(categoryName)
 }
 
+function hasWordPhrase(haystack, phrase) {
+  if (!haystack || !phrase) return false
+  return (
+    haystack === phrase ||
+    haystack.startsWith(`${phrase} `) ||
+    haystack.endsWith(` ${phrase}`) ||
+    haystack.includes(` ${phrase} `)
+  )
+}
+
 function detectGameStudios(item, normTitle) {
   const devsLower = (item.cast || []).map((c) => String(c).toLowerCase()).join(' ')
   const customLower = (item.customTags || []).map((t) => String(t).toLowerCase()).join(' ')
   const matches = []
   for (const rule of GAME_STUDIO_RULES) {
     const devMatch = rule.developers.some((d) => devsLower.includes(d) || customLower.includes(d))
-    const titleMatch = rule.titles.some(
-      (t) => normTitle === t || normTitle.startsWith(`${t} `) || normTitle.includes(t)
+    const titleMatch = rule.titles.some((t) =>
+      t === 'control' || t === 'portal'
+        ? normTitle === t || normTitle.startsWith(`${t} `)
+        : hasWordPhrase(normTitle, t)
     )
     if (devMatch || titleMatch) {
       matches.push(rule.name)
@@ -796,7 +808,10 @@ function detectGameFranchises(item, normTitle) {
   for (const rule of GAME_FRANCHISE_RULES) {
     if (
       rule.keywords.some(
-        (kw) => normTitle === kw || normTitle.startsWith(`${kw} `) || normTitle.includes(kw) || customLower.includes(kw)
+        (kw) =>
+          (kw === 'control' || kw === 'portal' || kw === 'hades'
+            ? normTitle === kw || normTitle.startsWith(`${kw} `)
+            : hasWordPhrase(normTitle, kw)) || customLower.includes(kw)
       )
     ) {
       matches.push(rule.name)
@@ -935,10 +950,6 @@ export function deriveItemFacets(item, preferredLanguages = []) {
       }
     }
     if (!matchedComedyVariant) genresSet.add('Comedy')
-  } else {
-    for (const variant of COMEDY_VARIANTS) {
-      if (containsAny(textBlob, variant.keywords)) genresSet.add(variant.name)
-    }
   }
 
   for (const rule of SUBGENRE_RULES) {
@@ -1050,12 +1061,6 @@ export function deriveItemCategories(item, preferredLanguages = []) {
     }
     if (!matchedComedyVariant) {
       detected.add('Comedy')
-    }
-  } else {
-    for (const variant of COMEDY_VARIANTS) {
-      if (containsAny(textBlob, variant.keywords)) {
-        detected.add(variant.name)
-      }
     }
   }
 

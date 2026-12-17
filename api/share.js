@@ -30,14 +30,14 @@ export default function handler(req, res) {
   if (token) {
     try {
       const raw = JSON.parse(fromBase64Url(token))
-      if (raw && raw.t) {
+      if (raw && typeof raw.t === 'string' && raw.t.trim()) {
         const year = raw.y ? ` (${String(raw.y).slice(0, 10)})` : ''
-        const fullTitle = `${String(raw.t).slice(0, 140)}${year}`
+        const fullTitle = `${raw.t.trim().slice(0, 140)}${year}`
         const mediaType = raw.m === 'game' ? 'game' : raw.m === 'tv' ? 'tv' : 'movie'
         targetPath = mediaType === 'game' ? '/games' : '/'
 
         title = `Hey, here's my recommendation: ${fullTitle}`
-        const synopsis = String(raw.o || raw.n || '').trim()
+        const synopsis = typeof raw.o === 'string' ? raw.o.trim() : ''
         description = synopsis || `Check out ${fullTitle} on DeepCut.`
         imageUrl = sanitizeImageUrl(raw.img || raw.bg)
       }

@@ -44,11 +44,7 @@ function readOAuthErrorFromUrl() {
     searchParams.get('error') ||
     hashParams.get('error')
 
-  if (errDesc) {
-    replaceHistoryUrlPreservingState(window.location.pathname)
-    return decodeURIComponent(errDesc.replace(/\+/g, ' '))
-  }
-  return ''
+  return errDesc ? errDesc.trim() : ''
 }
 
 export function AuthScreen() {
@@ -62,6 +58,25 @@ export function AuthScreen() {
 
   useEffect(() => {
     document.title = 'DeepCut — Sign In'
+    if (typeof window === 'undefined') return
+    const search = new URLSearchParams(window.location.search)
+    const hashRaw = window.location.hash.startsWith('#')
+      ? window.location.hash.slice(1)
+      : window.location.hash
+    const hash = new URLSearchParams(hashRaw)
+    const hasErr =
+      search.has('error') ||
+      search.has('error_description') ||
+      hash.has('error') ||
+      hash.has('error_description')
+    if (hasErr) {
+      search.delete('error')
+      search.delete('error_description')
+      const nextSearch = search.toString()
+      replaceHistoryUrlPreservingState(
+        `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}`
+      )
+    }
   }, [])
 
   const handleGoogleSignIn = async () => {
@@ -115,7 +130,7 @@ export function AuthScreen() {
   }
 
   return (
-    <div className="relative flex min-h-dvh flex-col items-center justify-center overflow-hidden bg-[#000000] px-4 pt-[calc(env(safe-area-inset-top)+2rem)] pb-[calc(env(safe-area-inset-bottom)+2rem)] text-white">
+    <div className="relative flex min-h-dvh flex-col items-center justify-center overflow-x-hidden overflow-y-auto bg-[#000000] px-4 pt-[calc(env(safe-area-inset-top)+2rem)] pb-[calc(env(safe-area-inset-bottom)+2rem)] text-white">
       <svg
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 h-full w-full select-none"
@@ -174,7 +189,7 @@ export function AuthScreen() {
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.28, ease: EASE }}
-        className="relative z-10 w-full max-w-md border border-[#1A1A1A] bg-[#000000] p-6 sm:p-8"
+        className="relative z-10 my-auto w-full max-w-md border border-[#1A1A1A] bg-[#000000] p-6 sm:p-8"
       >
         <div className="flex items-center gap-2.5">
           <img
@@ -193,7 +208,10 @@ export function AuthScreen() {
         </p>
 
         {!isSupabaseConfigured && (
-          <div className="mt-5 flex items-start gap-2 border border-rose-500 bg-[#000000] px-3.5 py-2.5 text-xs text-rose-300">
+          <div
+            role="alert"
+            className="mt-5 flex items-start gap-2 border border-rose-500 bg-[#000000] px-3.5 py-2.5 text-xs text-rose-300"
+          >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>
               Supabase environment variables (`VITE_SUPABASE_URL` and
@@ -203,14 +221,20 @@ export function AuthScreen() {
         )}
 
         {errorMsg && (
-          <div className="mt-5 flex items-start gap-2 border border-rose-500 bg-[#000000] px-3.5 py-2.5 text-xs text-rose-300">
+          <div
+            role="alert"
+            className="mt-5 flex items-start gap-2 border border-rose-500 bg-[#000000] px-3.5 py-2.5 text-xs text-rose-300"
+          >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{errorMsg}</span>
           </div>
         )}
 
         {statusMsg && (
-          <div className="mt-5 flex items-start gap-2 border border-emerald-500 bg-[#000000] px-3.5 py-2.5 text-xs text-emerald-300">
+          <div
+            role="status"
+            className="mt-5 flex items-start gap-2 border border-emerald-500 bg-[#000000] px-3.5 py-2.5 text-xs text-emerald-300"
+          >
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{statusMsg}</span>
           </div>
@@ -238,7 +262,7 @@ export function AuthScreen() {
           <span className="h-px flex-1 bg-[#1A1A1A]" />
         </div>
 
-        <div className="flex border-b border-[#1A1A1A]">
+        <div role="tablist" aria-label="Authentication mode" className="flex border-b border-[#1A1A1A]">
           {[
             { id: 'signin', label: 'Sign In' },
             { id: 'signup', label: 'Create Account' },
@@ -248,6 +272,8 @@ export function AuthScreen() {
               <button
                 key={tab.id}
                 type="button"
+                role="tab"
+                aria-selected={active}
                 onClick={() => {
                   setMode(tab.id)
                   setErrorMsg('')
@@ -282,10 +308,13 @@ export function AuthScreen() {
             className="mt-5 space-y-4"
           >
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-[#B3B3B3]">Email</label>
+              <label htmlFor="auth-email-input" className="mb-1.5 block text-xs font-medium text-[#B3B3B3]">
+                Email
+              </label>
               <div className="relative">
                 <Mail className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#666666]" />
                 <input
+                  id="auth-email-input"
                   required
                   type="email"
                   autoComplete="email"
@@ -298,10 +327,13 @@ export function AuthScreen() {
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-[#B3B3B3]">Password</label>
+              <label htmlFor="auth-password-input" className="mb-1.5 block text-xs font-medium text-[#B3B3B3]">
+                Password
+              </label>
               <div className="relative">
                 <Lock className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#666666]" />
                 <input
+                  id="auth-password-input"
                   required
                   minLength={6}
                   type="password"

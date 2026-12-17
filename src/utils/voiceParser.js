@@ -4,12 +4,12 @@ const CUE_REGEX =
   /\b(title|year|released|language|lang|platforms?|genres?|cast|director|starring|developer|studio|verdict|memory\s+notes?|notes?|overview|synopsis|plot|runtime|playtime|rating|certification|esrb)\b\s*:?\s*/gi
 
 const PLATFORM_PATTERNS = [
-  { regex: /\b(?:playstation\s*5|ps5)\b/i, value: 'PS5' },
-  { regex: /\b(?:playstation\s*4|ps4)\b/i, value: 'PS4' },
-  { regex: /\b(?:xbox\s*series\s*[xs]|xbox\s*series|xbox)\b/i, value: 'Xbox Series X|S' },
-  { regex: /\b(?:xbox\s*one)\b/i, value: 'Xbox One' },
-  { regex: /\b(?:nintendo\s*switch|switch)\b/i, value: 'Switch' },
-  { regex: /\bpc\b/i, value: 'PC' },
+  { regex: /\b(?:playstation\s*5|ps5)\b/gi, value: 'PS5' },
+  { regex: /\b(?:playstation\s*4|ps4)\b/gi, value: 'PS4' },
+  { regex: /\b(?:xbox\s*one)\b/gi, value: 'Xbox One' },
+  { regex: /\b(?:xbox\s*series\s*[xs]|xbox\s*series|xbox)\b/gi, value: 'Xbox Series X|S' },
+  { regex: /\b(?:nintendo\s*switch|switch)\b/gi, value: 'Switch' },
+  { regex: /\bpc\b/gi, value: 'PC' },
 ]
 
 function cleanPhrase(text) {
@@ -26,10 +26,16 @@ function capitalizeFirst(text) {
 }
 
 function extractPlatforms(text) {
+  let working = String(text || '')
   const found = []
   for (const entry of PLATFORM_PATTERNS) {
-    if (entry.regex.test(text) && !found.includes(entry.value)) {
-      found.push(entry.value)
+    entry.regex.lastIndex = 0
+    if (entry.regex.test(working)) {
+      if (!found.includes(entry.value)) {
+        found.push(entry.value)
+      }
+      entry.regex.lastIndex = 0
+      working = working.replace(entry.regex, ' ')
     }
   }
   return found
@@ -37,7 +43,7 @@ function extractPlatforms(text) {
 
 function parseVerdict(text) {
   const lower = String(text || '').toLowerCase()
-  if (/\b(perfect|masterpiece|10\s*out\s*of\s*10)\b/.test(lower)) return 'perfect'
+  if (/\b(perfect|masterpiece|10\s*out\s*of\s*10|10\/10)\b/.test(lower)) return 'perfect'
   if (/\b(go\s+for\s+it|recommended|must\s+watch|must\s+play|great)\b/.test(lower)) {
     return 'go_for_it'
   }
@@ -67,12 +73,23 @@ function parseGenres(text) {
     .split(/\s*,\s*|\s+\band\b\s+/i)
     .map((p) => cleanPhrase(p))
     .filter(Boolean)
-    .map((p) =>
-      p
+    .map((p) => {
+      const lowerPhrase = p.toLowerCase()
+      if (lowerPhrase === 'sci fi' || lowerPhrase === 'sci-fi' || lowerPhrase === 'scifi') {
+        return 'Sci-Fi'
+      }
+      return p
         .split(/\s+/)
-        .map((w) => (w.toLowerCase() === 'sci-fi' || w.toLowerCase() === 'scifi' ? 'Sci-Fi' : w.toLowerCase() === 'rpg' ? 'RPG' : w.toLowerCase() === 'fps' ? 'FPS' : capitalizeFirst(w)))
+        .map((w) => {
+          const lw = w.toLowerCase()
+          if (lw === 'sci-fi' || lw === 'scifi') return 'Sci-Fi'
+          if (lw === 'rpg' || lw === 'fps' || lw === 'jrpg' || lw === 'arpg' || lw === 'mmorpg') {
+            return lw.toUpperCase()
+          }
+          return capitalizeFirst(w)
+        })
         .join(' ')
-    )
+    })
   return Array.from(new Set(parts))
 }
 
@@ -143,6 +160,21 @@ export function parseVoiceFillTranscript(transcript, { isGames = false } = {}) {
     let working = cleanPhrase(phrase)
     if (!working) return ''
 
+    if (allowYearStrip && !parsed.releaseYear) {
+      const yrMatches = working.match(/\b(19[2-9]\d|20[0-3]\d)\b/g)
+      if (yrMatches && yrMatches.length > 0) {
+        const trailingYear = yrMatches[yrMatches.length - 1]
+        const idx = working.lastIndexOf(trailingYear)
+        const candidateWithoutYear = cleanPhrase(
+          `${working.slice(0, idx)} ${working.slice(idx + trailingYear.length)}`
+        )
+        if (candidateWithoutYear) {
+          parsed.releaseYear = trailingYear
+          working = candidateWithoutYear
+        }
+      }
+    }
+
     if (!isGames) {
       if (/\banime\b/i.test(working)) {
         parsed.isAnime = true
@@ -159,20 +191,14 @@ export function parseVoiceFillTranscript(transcript, { isGames = false } = {}) {
       const plats = extractPlatforms(working)
       if (plats.length > 0) {
         parsed.platforms = Array.from(new Set([...(parsed.platforms || []), ...plats]))
+        let withoutPlats = working
         for (const entry of PLATFORM_PATTERNS) {
-          working = working.replace(entry.regex, ' ')
+          entry.regex.lastIndex = 0
+          withoutPlats = withoutPlats.replace(entry.regex, ' ')
         }
-        working = working.replace(/\b(?:on|for)\s*$/i, ' ')
-      }
-    }
-
-    if (allowYearStrip && !parsed.releaseYear) {
-      const yrMatch = working.match(/\b(19[2-9]\d|20[0-3]\d)\b/)
-      if (yrMatch) {
-        const candidateWithoutYear = cleanPhrase(working.replace(yrMatch[0], ' '))
-        if (candidateWithoutYear) {
-          parsed.releaseYear = yrMatch[1]
-          working = candidateWithoutYear
+        withoutPlats = cleanPhrase(withoutPlats).replace(/\b(?:on|for)\s*$/i, ' ')
+        if (cleanPhrase(withoutPlats)) {
+          working = withoutPlats
         }
       }
     }
@@ -260,10 +286,10 @@ export function parseVoiceFillTranscript(transcript, { isGames = false } = {}) {
     }
   }
 
-  // Also check full raw text for standalone media type / anime cues if not yet detected
-  if (!isGames && !parsed.mediaType && !parsed.isAnime) {
-    if (/\banime\b/i.test(raw)) parsed.isAnime = true
-    if (/\b(?:tv\s+shows?|tv\s+series)\b/i.test(raw)) parsed.mediaType = 'tv'
+  // Check leading text for standalone media type / anime cues without leaking from notes/overview prose
+  if (!isGames && !parsed.mediaType && !parsed.isAnime && leadingText) {
+    if (/\banime\b/i.test(leadingText)) parsed.isAnime = true
+    if (/\b(?:tv\s+shows?|tv\s+series)\b/i.test(leadingText)) parsed.mediaType = 'tv'
   }
 
   return parsed

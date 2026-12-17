@@ -42,7 +42,7 @@ export function MobileBottomNav({
                 onTabChange(id)
                 window.scrollTo({ top: 0, behavior: 'smooth' })
               }}
-              className={`relative flex flex-col items-center justify-center gap-1 transition-all duration-150 active:scale-[0.96] active:bg-[#0D0D0D] disabled:opacity-35 ${
+              className={`relative flex flex-col items-center justify-center gap-1 transition-all duration-150 active:scale-[0.96] active:bg-[#0D0D0D] disabled:pointer-events-none disabled:opacity-35 ${
                 active ? 'text-white' : 'text-[#777777] active:text-white'
               }`}
             >

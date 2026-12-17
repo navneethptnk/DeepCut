@@ -19,7 +19,10 @@ import {
   X,
 } from 'lucide-react'
 import { deriveItemCategories } from '../utils/categorizer'
+import { acquireBodyScrollLock } from '../utils/bodyScrollLock'
+import { getLocalIsoDate } from '../utils/date'
 import { buildOrderedArtworkSources } from '../utils/mediaAspect'
+import { mapUserRatingToTier } from '../utils/ratings'
 import {
   isResolvableExternalPageUrl,
   isValidHttpUrl,
@@ -28,6 +31,7 @@ import {
 import { CinemaImage } from './CinemaImage'
 import { DeepCutLoader } from './DeepCutLoader'
 import { ImageUrlField } from './ImageUrlField'
+import { StarRatingPicker } from './StarRatingPicker'
 import { VerdictSelector } from './VerdictSelector'
 
 const EASE = [0.22, 1, 0.36, 1]
@@ -128,6 +132,7 @@ export function DetailModal({
   )
 
   useEffect(() => {
+    const releaseScrollLock = acquireBodyScrollLock()
     const onKeyDown = (e) => {
       if (e.key !== 'Escape') return
       const activeEl = document.activeElement
@@ -145,17 +150,32 @@ export function DetailModal({
       onClose()
     }
     window.addEventListener('keydown', onKeyDown)
-    document.body.style.overflow = 'hidden'
     return () => {
       window.removeEventListener('keydown', onKeyDown)
-      document.body.style.overflow = ''
+      releaseScrollLock()
+      if (copiedTimerRef.current) {
+        clearTimeout(copiedTimerRef.current)
+      }
     }
   }, [onClose])
 
   const handleVerdictChange = (nextTier) => {
     if (nextTier !== item.ratingTier) {
-      onUpdate(item.id, { ratingTier: nextTier })
+      const patch = { ratingTier: nextTier }
+      if (item.userRating != null && mapUserRatingToTier(item.userRating) !== nextTier) {
+        patch.userRating = null
+      }
+      onUpdate(item.id, patch)
     }
+  }
+
+  const handleUserRatingChange = (nextRating) => {
+    const patch = { userRating: nextRating }
+    const mappedTier = mapUserRatingToTier(nextRating)
+    if (mappedTier && mappedTier !== item.ratingTier) {
+      patch.ratingTier = mappedTier
+    }
+    onUpdate(item.id, patch)
   }
 
   const handleSaveNote = (e) => {
@@ -301,7 +321,7 @@ export function DetailModal({
             className="h-full w-full"
             imgClassName="object-cover object-center"
           />
-          <div className="absolute inset-0 bg-[#000000]/55" aria-hidden="true" />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#000000]/85 via-[#000000]/45 to-[#000000]/25" aria-hidden="true" />
 
           <button
             type="button"
@@ -313,9 +333,9 @@ export function DetailModal({
           </button>
 
           <div className="absolute right-4 bottom-4 left-4 z-10 flex items-end justify-between gap-3 sm:right-7 sm:bottom-6 sm:left-7 sm:gap-4">
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <p className="text-xs font-medium text-[#CCCCCC] sm:text-sm">{metaLine}</p>
-              <h2 className="mt-1 font-display text-xl leading-tight font-extrabold text-white sm:text-3xl">
+              <h2 className="mt-1 line-clamp-2 font-display text-xl leading-tight font-extrabold text-white sm:text-3xl">
                 {item.title}
               </h2>
             </div>
@@ -411,6 +431,7 @@ export function DetailModal({
                 onChange={handleVerdictChange}
                 layoutId={`detail-verdict-${item.id}`}
               />
+              <StarRatingPicker value={item.userRating} onChange={handleUserRatingChange} />
 
               <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <button
@@ -690,7 +711,7 @@ export function DetailModal({
                           />
                           <button
                             type="button"
-                            onClick={() => setDateWatched(new Date().toISOString().slice(0, 10))}
+                            onClick={() => setDateWatched(getLocalIsoDate())}
                             className="shrink-0 border border-[#242424] bg-[#000000] px-2.5 py-1.5 text-xs font-medium text-[#CCCCCC] hover:border-[#FF2A2A] hover:text-white"
                           >
                             Today

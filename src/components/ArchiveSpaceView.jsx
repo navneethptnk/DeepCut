@@ -146,8 +146,9 @@ export function ArchiveSpaceView({
                   setLocalQuery(e.target.value)
                   setVisibleCount(PAGE_SIZE)
                 }}
+                aria-label={isGames ? 'Search games' : 'Search titles'}
                 placeholder={isGames ? 'Search games...' : 'Search titles...'}
-                className="w-36 bg-transparent text-xs text-white placeholder-[#555555] focus:outline-none sm:w-48"
+                className="w-36 bg-transparent text-base text-white placeholder-[#555555] focus:outline-none sm:w-48 sm:text-xs"
               />
               {localQuery && (
                 <button
@@ -210,6 +211,7 @@ export function ArchiveSpaceView({
                     <button
                       key={opt.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => {
                         setTypeFilter(opt.id)
                         setVisibleCount(PAGE_SIZE)
@@ -230,6 +232,7 @@ export function ArchiveSpaceView({
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
+                aria-pressed={verdictFilter === 'ALL'}
                 onClick={() => {
                   setVerdictFilter('ALL')
                   setVisibleCount(PAGE_SIZE)
@@ -248,6 +251,7 @@ export function ArchiveSpaceView({
                   <button
                     key={tier.id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => {
                       setVerdictFilter(tier.id)
                       setVisibleCount(PAGE_SIZE)
@@ -326,10 +330,17 @@ export function ArchiveSpaceView({
             </div>
 
             {hasMore && (
-              <div ref={sentinelRef} className="mt-8 flex flex-col items-center justify-center gap-1.5 border-t border-[#141414] py-6">
+              <div ref={sentinelRef} className="mt-8 flex flex-col items-center justify-center gap-2 border-t border-[#141414] py-6">
                 <p className="font-mono text-[11px] text-[#777777]">
-                  Showing {effectiveVisibleCount} of {filteredItems.length} · Scroll for more
+                  Showing {effectiveVisibleCount} of {filteredItems.length}
                 </p>
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
+                  className="border border-[#242424] bg-[#000000] px-4 py-2 text-xs font-semibold text-[#CCCCCC] transition-colors hover:border-[#FF2A2A] hover:text-white"
+                >
+                  Load Next {Math.min(PAGE_SIZE, filteredItems.length - effectiveVisibleCount)}
+                </button>
               </div>
             )}
           </>

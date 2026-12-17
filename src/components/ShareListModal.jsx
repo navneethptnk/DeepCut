@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
   AlertCircle,
@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react'
 import { buildOrderedArtworkSources } from '../utils/mediaAspect'
+import { acquireBodyScrollLock } from '../utils/bodyScrollLock'
 import { getRatingTier } from '../utils/ratings'
 import { copyShareText } from '../utils/shareLink'
 import { CinemaImage } from './CinemaImage'
@@ -32,8 +33,10 @@ export function ShareListModal({
   const [errorMsg, setErrorMsg] = useState('')
   const [generated, setGenerated] = useState(null)
   const [copied, setCopied] = useState(false)
+  const copyTimerRef = useRef(null)
 
   useEffect(() => {
+    const releaseScrollLock = acquireBodyScrollLock()
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
         e.stopImmediatePropagation()
@@ -41,10 +44,12 @@ export function ShareListModal({
       }
     }
     window.addEventListener('keydown', onKeyDown, true)
-    document.body.style.overflow = 'hidden'
     return () => {
       window.removeEventListener('keydown', onKeyDown, true)
-      document.body.style.overflow = ''
+      releaseScrollLock()
+      if (copyTimerRef.current) {
+        window.clearTimeout(copyTimerRef.current)
+      }
     }
   }, [onClose])
 
@@ -119,7 +124,13 @@ export function ShareListModal({
       await copyShareText(generated.url)
       setCopied(true)
       onToast?.('Share link copied to clipboard.')
-      window.setTimeout(() => setCopied(false), 1800)
+      if (copyTimerRef.current) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false)
+        copyTimerRef.current = null
+      }, 1800)
     } catch {
       onToast?.('Could not copy to clipboard.')
     }
@@ -215,47 +226,51 @@ export function ShareListModal({
               </div>
 
               <div className="max-h-60 space-y-1.5 overflow-y-auto border border-[#1A1A1A] bg-[#000000] p-2">
-                {items.map((item) => {
-                  const checked = selectedSet.has(item.id)
-                  const tier = getRatingTier(item.ratingTier)
-                  const thumb =
-                    buildOrderedArtworkSources(
+                {items.length === 0 ? (
+                  <p className="px-2 py-4 text-center text-xs text-[#777777]">
+                    No titles available in this section yet.
+                  </p>
+                ) : (
+                  items.map((item) => {
+                    const checked = selectedSet.has(item.id)
+                    const tier = getRatingTier(item.ratingTier)
+                    const thumbSources = buildOrderedArtworkSources(
                       [item.posterUrl, item.backdropCardUrl],
                       'poster',
                       mediaSection,
                       item
-                    )[0] || null
+                    )
 
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="checkbox"
-                      aria-checked={checked}
-                      onClick={() => toggleItem(item.id)}
-                      className={`flex w-full items-center gap-2.5 border p-2 text-left transition-colors ${
-                        checked
-                          ? 'border-[#2A2A2A] bg-[#050505]'
-                          : 'border-[#141414] bg-[#000000] opacity-60 hover:opacity-90'
-                      }`}
-                    >
-                      <span
-                        className={`flex h-4 w-4 shrink-0 items-center justify-center border ${
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="checkbox"
+                        aria-checked={checked}
+                        onClick={() => toggleItem(item.id)}
+                        className={`flex w-full items-center gap-2.5 border p-2 text-left transition-colors ${
                           checked
-                            ? 'border-[#FF2A2A] bg-[#FF2A2A] text-white'
-                            : 'border-[#333333] bg-[#000000]'
+                            ? 'border-[#2A2A2A] bg-[#050505]'
+                            : 'border-[#141414] bg-[#000000] opacity-60 hover:opacity-90'
                         }`}
                       >
-                        {checked && <Check className="h-3 w-3" />}
-                      </span>
+                        <span
+                          className={`flex h-4 w-4 shrink-0 items-center justify-center border ${
+                            checked
+                              ? 'border-[#FF2A2A] bg-[#FF2A2A] text-white'
+                              : 'border-[#333333] bg-[#000000]'
+                          }`}
+                        >
+                          {checked && <Check className="h-3 w-3" />}
+                        </span>
 
-                      <CinemaImage
-                        src={thumb}
-                        fallbackSrc={item.backdropCardUrl}
-                        alt={item.title}
-                        expectedOrientation="portrait"
-                        className="aspect-[2/3] w-8 shrink-0 border border-[#1A1A1A]"
-                      />
+                        <CinemaImage
+                          src={thumbSources[0] || null}
+                          fallbackSrc={thumbSources.slice(1)}
+                          alt=""
+                          expectedOrientation="portrait"
+                          className="aspect-[2/3] w-8 shrink-0 border border-[#1A1A1A]"
+                        />
 
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-xs font-semibold text-white">{item.title}</p>
@@ -280,8 +295,9 @@ export function ShareListModal({
                         <span>{tier.label}</span>
                       </span>
                     </button>
-                  )
-                })}
+                    )
+                  })
+                )}
               </div>
             </div>
 
@@ -300,7 +316,7 @@ export function ShareListModal({
                     <Link2 className="h-3 w-3" />
                     <span>{copied ? 'Copied to clipboard' : 'Share link ready'}</span>
                   </span>
-                  <span className="font-mono text-[10px] text-[#666666]">/{generated.slug}</span>
+                  <span className="font-mono text-[10px] text-[#666666]">/?list={generated.slug}</span>
                 </div>
 
                 <input
