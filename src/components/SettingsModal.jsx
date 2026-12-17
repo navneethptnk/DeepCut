@@ -564,7 +564,7 @@ export function SettingsModal({
               </div>
 
               <div className="flex items-center justify-between pt-1 font-mono text-[11px] text-[#555555]">
-                <span>DeepCut Beta v1.0.1</span>
+                <span>DeepCut Beta v1.0.3</span>
                 <span>Synced via Supabase RLS</span>
               </div>
             </div>
