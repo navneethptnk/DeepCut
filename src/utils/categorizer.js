@@ -874,7 +874,7 @@ function deriveGameCategories(item, genresLower, textBlob) {
     detected.add(franchise)
   }
 
-  return cacheAndReturn(Array.from(detected))
+  return Array.from(detected)
 }
 
 const facetsCache = new WeakMap()
