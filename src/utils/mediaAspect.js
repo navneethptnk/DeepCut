@@ -1,5 +1,5 @@
 const STEAM_ASSET_RE =
-  /^(https?:\/\/shared\.(?:akamai|fastly)\.steamstatic\.com\/store_item_assets\/steam\/apps\/(\d+))\/([^/?#]+)/i
+  /^(https?:\/\/(?:shared|cdn)\.(?:akamai|fastly|cloudflare)\.steamstatic\.com\/store_item_assets\/steam\/apps\/(\d+)|https?:\/\/steamcdn-a\.akamaihd\.net\/steam\/apps\/(\d+))\/([^/?#]+)/i
 
 const TMDB_SIZE_RE = /^(https?:\/\/image\.tmdb\.org\/t\/p)\/(w\d+|original)(\/.+)$/i
 const IMDB_SIZE_RE = /^(https?:\/\/m\.media-amazon\.com\/images\/[^/]+\/[^.]+)\._V1_[^.]*\.jpg$/i
@@ -22,6 +22,23 @@ export function extractImdbId(item) {
 }
 
 /**
+ * Extracts a Steam App ID from a game item or its Steam CDN image URLs.
+ */
+export function extractSteamAppId(item, urls = []) {
+  if (item?.source === 'steam' && /^\d+$/.test(String(item.externalId || '').trim())) {
+    return String(item.externalId).trim()
+  }
+  const idMatch = String(item?.id || '').match(/^steam-game-(\d+)$/i)
+  if (idMatch) return idMatch[1]
+  for (const url of urls) {
+    if (typeof url !== 'string') continue
+    const m = url.match(STEAM_ASSET_RE)
+    if (m) return m[2] || m[3] || ''
+  }
+  return ''
+}
+
+/**
  * Returns true if an image URL belongs to game storefronts (Steam/RAWG) when attached to Cinema,
  * or to Cinema-only CDNs (IMDb/TMDB/TVMaze/AniList) when attached to Games.
  */
@@ -29,20 +46,20 @@ export function isCrossMediaCorruptedUrl(url, sectionOrMediaType = 'cinema') {
   if (!url || typeof url !== 'string') return false
   const isGames = sectionOrMediaType === 'games' || sectionOrMediaType === 'game'
   if (!isGames) {
-    return /steamstatic\.com|api\.rawg\.io|media\.rawg\.io/i.test(url)
+    return /steamstatic\.com|steamcdn-a\.akamaihd\.net|api\.rawg\.io|media\.rawg\.io/i.test(url)
   }
   return /image\.tmdb\.org|media-amazon\.com|tvmaze\.com|anilist\.co|metahub\.space/i.test(url)
 }
 
 /**
- * Returns true if a URL is known to be a portrait-only movie/TV poster host.
+ * Returns true if a URL is known to be a portrait-only movie/TV/game poster host.
  */
 export function isLikelyPortraitUrl(url) {
   if (!url || typeof url !== 'string') return false
   if (/metahub\.space\/poster\//i.test(url)) return true
   if (/m\.media-amazon\.com\/images\//i.test(url)) return true
   if (/anilist\.co\/file\/anilistcdn\/media\/anime\/cover\//i.test(url)) return true
-  if (/steamstatic\.com\/.*\/library_600x900/i.test(url)) return true
+  if (/(?:steamstatic\.com|steamcdn-a\.akamaihd\.net)\/.*\/library_600x900/i.test(url)) return true
   return false
 }
 
@@ -82,7 +99,7 @@ export function upgradeArtworkUrl(url, role = 'poster') {
 
   const steamMatch = trimmed.match(STEAM_ASSET_RE)
   if (steamMatch) {
-    const [, appBase, , filename] = steamMatch
+    const [, appBase, , , filename] = steamMatch
     if (role === 'hero' && (filename === 'header.jpg' || filename.startsWith('capsule_'))) {
       return `${appBase}/library_hero.jpg`
     }
@@ -101,6 +118,7 @@ export function upgradeArtworkUrl(url, role = 'poster') {
  * Deduplicates and upgrades an ordered list of candidate image URLs for a target role.
  * For Cinema landscape roles ('hero' | 'card'), automatically injects Metahub 16:9 widescreen
  * backdrops when an IMDb ID is known so horizontal containers receive true landscape art.
+ * For Steam games, appends reliable CDN fallbacks (`header.jpg`, `library_600x900.jpg`).
  */
 export function buildOrderedArtworkSources(
   urls = [],
@@ -110,6 +128,7 @@ export function buildOrderedArtworkSources(
 ) {
   const isGames = sectionOrMediaType === 'games' || sectionOrMediaType === 'game'
   const imdbId = !isGames ? extractImdbId(item) : ''
+  const steamAppId = isGames ? extractSteamAppId(item, urls) : ''
 
   const prioritized = []
   const deferredPortrait = []
@@ -137,10 +156,35 @@ export function buildOrderedArtworkSources(
     prioritized.push(`https://images.metahub.space/poster/large/${imdbId}/img`)
   }
 
+  const steamFallbacks = []
+  if (isGames && steamAppId) {
+    const base = `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${steamAppId}`
+    if (role === 'poster') {
+      steamFallbacks.push(
+        `${base}/library_600x900_2x.jpg`,
+        `${base}/library_600x900.jpg`,
+        `${base}/capsule_616x353.jpg`,
+        `${base}/header.jpg`
+      )
+    } else if (role === 'card') {
+      steamFallbacks.push(
+        `${base}/capsule_616x353.jpg`,
+        `${base}/header.jpg`,
+        `${base}/library_hero.jpg`
+      )
+    } else {
+      steamFallbacks.push(
+        `${base}/library_hero.jpg`,
+        `${base}/capsule_616x353.jpg`,
+        `${base}/header.jpg`
+      )
+    }
+  }
+
   const result = []
   const seen = new Set()
 
-  for (const raw of [...prioritized, ...deferredPortrait]) {
+  for (const raw of [...prioritized, ...steamFallbacks, ...deferredPortrait]) {
     const upgraded = upgradeArtworkUrl(raw, role)
     for (const candidate of [upgraded, raw]) {
       if (candidate && !seen.has(candidate)) {

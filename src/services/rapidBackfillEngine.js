@@ -212,11 +212,15 @@ const WIKIDATA_GAME_GENRE_QIDS = {
 
 const WIKIDATA_GAME_PLATFORM_QIDS = {
   Q1406: 'PC',
+  Q16338: 'PC',
   Q63184502: 'PS5',
   Q5014725: 'PS4',
   Q98973368: 'Xbox Series X|S',
+  Q106774595: 'Xbox Series X|S',
+  Q106774636: 'Xbox Series X|S',
   Q13361286: 'Xbox One',
   Q19610114: 'Switch',
+  Q131760979: 'Switch',
   Q48263: 'Xbox 360',
   Q10683: 'PS3',
 }
@@ -224,9 +228,11 @@ const WIKIDATA_GAME_PLATFORM_QIDS = {
 const WIKIDATA_GAME_FILTER_STATEMENTS = {
   'For You': '',
   'All-Time Hits': '',
+  'Open World': 'haswbstatement:P136=Q867123',
   'RPG & Soulslike': 'haswbstatement:P136=Q744038|P136=Q1422746|P136=Q4393107|P136=Q1529437',
   'Story-Driven': 'haswbstatement:P136=Q319221|P136=Q1547435|P136=Q744038',
   'Action & FPS': 'haswbstatement:P136=Q270948|P136=Q185029|P136=Q432100|P136=Q188473',
+  Indie: 'haswbstatement:P136=Q2762504|P31=Q2762504',
 }
 
 const STEAM_FILTER_QUERIES = {
@@ -786,7 +792,13 @@ async function verifySteamArtBatch(items) {
             status = 'portrait'
           } else if (portraitStatus === 404 && item.backdropCardUrl) {
             const cardStatus = await headCheckWithTimeout(item.backdropCardUrl, 1500).catch(() => 0)
-            status = cardStatus >= 200 && cardStatus < 400 ? 'landscape' : 'thumb_only'
+            if (cardStatus >= 200 && cardStatus < 400) {
+              status = 'landscape'
+            } else {
+              const headerUrl = `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg`
+              const headerStatus = await headCheckWithTimeout(headerUrl, 1500).catch(() => 0)
+              status = headerStatus >= 200 && headerStatus < 400 ? 'header' : 'thumb_only'
+            }
           } else {
             status = 'unknown'
           }
@@ -797,6 +809,16 @@ async function verifySteamArtBatch(items) {
       }
 
       if (status === 'thumb_only') return null
+      if (status === 'header') {
+        const headerUrl = `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg`
+        return {
+          ...item,
+          posterUrl: headerUrl,
+          fallbackPosterUrl: item.thumbFallback || headerUrl,
+          backdropCardUrl: headerUrl,
+          backdropHeroUrl: headerUrl,
+        }
+      }
       if (status === 'landscape' && item.backdropCardUrl) {
         return {
           ...item,
@@ -2120,6 +2142,8 @@ export async function fetchBackfillBatch({
           pool.push(...curatedGames)
           if (curatedGames.length > batchSize) {
             hasMoreCurated = true
+          } else {
+            session.cursors[`games:curatedDone:${filter}`] = 1
           }
         }
       }
@@ -2168,8 +2192,8 @@ export async function fetchBackfillBatch({
         }
       }
 
-      // Legacy storesearch fallback if both Steam search/results and Wikidata are unavailable
-      if (!steamRes.ok && pool.length === 0) {
+      // Legacy storesearch fallback if Steam search/results is unavailable and pool needs items
+      if (!steamRes.ok && !wdHasMore && uniqueBatch.length + pool.length < batchSize) {
         const queries = STEAM_FILTER_QUERIES[filter] || STEAM_FILTER_QUERIES['For You']
         const term = queries[(currentPage - 1) % queries.length]
         try {

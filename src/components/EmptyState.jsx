@@ -3,7 +3,7 @@ import { ArrowRightLeft, Plus } from 'lucide-react'
 export function EmptyState({ section = 'cinema', onAddFirst, onOpenMigration }) {
   const isGames = section === 'games'
   return (
-    <div className="flex min-h-[calc(100dvh-70px)] items-center justify-center bg-[#000000] px-4 pt-[calc(env(safe-area-inset-top)+4.5rem)] pb-12 sm:pt-[calc(env(safe-area-inset-top)+5.5rem)]">
+    <div className="flex min-h-[62dvh] items-center justify-center bg-[#000000] px-4 pt-[calc(env(safe-area-inset-top)+4.5rem)] pb-12 sm:pt-[calc(env(safe-area-inset-top)+5.5rem)]">
       <div className="max-w-md border border-[#1A1A1A] bg-[#000000] p-8 text-center sm:p-10">
         <h1 className="font-display text-2xl font-bold text-white sm:text-3xl">
           {isGames ? 'No games in your archive yet' : 'Nothing in your archive yet'}

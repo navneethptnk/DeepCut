@@ -15,11 +15,15 @@ const WIKIDATA_ESRB_QIDS = {
 
 const WIKIDATA_PLATFORM_QIDS = {
   Q1406: 'PC',
+  Q16338: 'PC',
   Q63184502: 'PS5',
   Q5014725: 'PS4',
   Q98973368: 'Xbox Series X|S',
+  Q106774595: 'Xbox Series X|S',
+  Q106774636: 'Xbox Series X|S',
   Q13361286: 'Xbox One',
   Q19610114: 'Switch',
+  Q131760979: 'Switch',
   Q48263: 'Xbox 360',
   Q10683: 'PS3',
 }
@@ -28,6 +32,7 @@ const MOBILE_ONLY_QIDS = new Set(['Q48493', 'Q94', 'Q17517', 'Q215014'])
 
 const WIKIDATA_GAME_GENRE_QIDS = {
   Q744038: 'RPG',
+  Q1529437: 'RPG',
   Q1422746: 'Action RPG',
   Q270948: 'Action',
   Q185029: 'FPS',
@@ -142,10 +147,7 @@ async function fetchRawgDetails(id, apiKey) {
 }
 
 const STEAM_JUNK_RE =
-  /\b(demo|soundtrack|ost|artbook|season\s+pass|character\s+pass|dlc|expansion\s+pass|upgrade\s+pack|timesaver|playtest|dedicated\s+server|benchmark|sdk|wallpaper|additional\s+scenario)\b/i
-
-const STEAM_EDITION_SUFFIX_RE =
-  /\b(remastered|definitive|complete|ultimate|goty|game\s+of\s+the\s+year|director'?s?\s+cut|legendary|intergrade|royale|royal|hd|anniversary)\b/i
+  /\b(demo|soundtrack|ost|artbook|season\s+pass|character\s+pass|dlc|expansion\s+pass|upgrade\s+pack|timesaver|playtest|dedicated\s+server|benchmark|sdk|wallpaper|additional\s+scenario|cosmetic\s+pack|starter\s+pack)\b/i
 
 function normalizeGameKey(title) {
   return String(title || '')
@@ -158,24 +160,10 @@ async function searchSteamGames(query) {
   const url = `/api/steam/storesearch/?term=${encodeURIComponent(query)}&l=english&cc=US&category1=998`
   const data = await fetchJsonWithTimeout(url, 6000)
   const items = Array.isArray(data?.items) ? data.items : []
-  const allBaseKeys = new Set(
-    items
-      .filter((entry) => entry?.name && !String(entry.name).includes(' - '))
-      .map((entry) => normalizeGameKey(entry.name))
-  )
 
   const filtered = items.filter((entry) => {
     const name = String(entry?.name || '').trim()
-    if (!name || STEAM_JUNK_RE.test(name)) return false
-    const dashIdx = name.indexOf(' - ')
-    if (dashIdx > 0) {
-      const prefixKey = normalizeGameKey(name.slice(0, dashIdx))
-      const suffix = name.slice(dashIdx + 3)
-      if (allBaseKeys.has(prefixKey) && !STEAM_EDITION_SUFFIX_RE.test(suffix)) {
-        return false
-      }
-    }
-    return true
+    return Boolean(name && !STEAM_JUNK_RE.test(name))
   })
 
   return filtered.slice(0, 12).map((entry) => {
@@ -208,10 +196,41 @@ const WIKI_GAME_EXTRACT_RE =
   /\b(video\s+game|fighting\s+game|racing\s+game|action-adventure\s+game|action\s+game|role-playing|rpg|first-person\s+shooter|third-person\s+shooter|shooter\s+game|platform\s+game|platformer|survival\s+horror|horror\s+game|stealth\s+game|strategy\s+game|simulation\s+game|sports\s+game|adventure\s+game|puzzle\s+game|arcade\s+game|metroidvania|roguelike|battle\s+royale|mmorpg|playstation|xbox|windows|nintendo|game\s+boy|codemasters|bandai\s+namco)\b/i
 
 const WIKI_NON_GAME_TITLE_RE =
-  /\b(disambiguation|film|soundtrack|comics?|tv\s+series|television\s+series|novel|manga|character|franchise|album|band|youtube|industry|troupe|list\s+of)\b/i
+  /(?:\b(?:disambiguation|soundtrack|comics?|tv\s+series|television\s+series|novel|manga|character|franchise|album|band|youtube|industry|troupe|list\s+of|the\s+game\s+awards|video\s+game\s+remake)\b|^(?:characters|development|music|history|gameplay|list)\s+of\b|\((?:[^)]*\s)?film\)$)/i
 
-const WIKI_NON_GAME_EXTRACT_RE =
-  /\b(fictional\s+character|is\s+a\s+character|sketch\s+comedy|television\s+series|studio\s+album|may\s+refer\s+to|video\s+game\s+series|game\s+series|media\s+franchise|comic\s+book)\b/i
+const WIKI_LEAD_NON_GAME_RE =
+  /\b(?:is|was|are)\s+(?:an?|the)\s+(?:[^.]*?\b(?:fictional\s+character|video\s+game\s+series|game\s+series|media\s+franchise|comic\s+book\s+series|television\s+series|sketch\s+comedy|studio\s+album|video\s+game\s+(?:director|designer|developer|producer|writer|composer)|japanese\s+video\s+game\s+(?:director|designer)|(?:american|british|japanese|canadian)\s+(?:actor|actress|voice\s+actress|director|writer|musician)))\b|\bmay\s+refer\s+to\b/i
+
+function extractGamePlatformsFromText(text) {
+  const lower = String(text || '').toLowerCase()
+  const found = []
+  if (/\b(?:windows|microsoft windows|pc)\b/.test(lower)) found.push('PC')
+  if (/\bplaystation\s*5\b/.test(lower)) found.push('PS5')
+  if (/\bplaystation\s*4\b/.test(lower)) found.push('PS4')
+  if (/\bxbox\s+series\s+x\s*\/?\s*s\b/.test(lower)) found.push('Xbox Series X|S')
+  if (/\bxbox\s+one\b/.test(lower)) found.push('Xbox One')
+  if (/\bnintendo\s+switch\b/.test(lower)) found.push('Switch')
+  return found
+}
+
+function extractGameGenresFromText(text) {
+  const lower = String(text || '').toLowerCase()
+  const genres = []
+  if (/\bsoulslike\b/.test(lower)) genres.push('Soulslike')
+  if (/\baction\s+role-?playing\b/.test(lower)) genres.push('Action RPG')
+  else if (/\b(?:role-?playing|rpg)\b/.test(lower)) genres.push('RPG')
+  if (/\bopen[- ]world\b/.test(lower)) genres.push('Open World')
+  if (/\bfirst-?person\s+shooter\b/.test(lower)) genres.push('FPS')
+  if (/\bsurvival\s+horror\b/.test(lower)) genres.push('Survival Horror')
+  if (/\bmetroidvania\b/.test(lower)) genres.push('Metroidvania')
+  if (/\baction-?adventure\b/.test(lower)) genres.push('Action', 'Adventure')
+  else if (/\baction\s+game\b/.test(lower)) genres.push('Action')
+  if (/\bstealth\b/.test(lower)) genres.push('Stealth')
+  if (/\bplatform(?:er|\s+game)\b/.test(lower)) genres.push('Platformer')
+  if (/\bracing\b/.test(lower)) genres.push('Racing')
+  if (/\bfighting\b/.test(lower)) genres.push('Fighting')
+  return Array.from(new Set(genres)).slice(0, 4)
+}
 
 async function queryWikipediaPages(searchTerm, limit = 20) {
   const url = `${WIKI_API_URL}?action=query&generator=search&gsrsearch=${encodeURIComponent(
@@ -249,6 +268,7 @@ async function fetchWikipediaGames(query) {
     .filter((page) => {
       const t = (page.title || '').toLowerCase()
       const ex = (page.extract || '').toLowerCase()
+      const lead = ex.slice(0, 280)
       const looksLikeMobileOnly =
         (ex.includes('mobile game') || ex.includes('ios and android')) &&
         !ex.includes('playstation') &&
@@ -259,7 +279,7 @@ async function fetchWikipediaGames(query) {
       return (
         Boolean(page.thumbnail?.source || page.original?.source) &&
         !WIKI_NON_GAME_TITLE_RE.test(t) &&
-        !WIKI_NON_GAME_EXTRACT_RE.test(ex) &&
+        !WIKI_LEAD_NON_GAME_RE.test(lead) &&
         !looksLikeMobileOnly &&
         WIKI_GAME_EXTRACT_RE.test(ex)
       )
@@ -513,13 +533,21 @@ export async function fetchGameDetails(previewItem, settings) {
       cast: developers.slice(0, 3),
       posterUrl: previewItem.posterUrl,
       backdropCardUrl:
-        previewItem.backdropCardUrl || upgradeArtworkUrl(steamData?.header_image, 'card'),
+        previewItem.backdropCardUrl ||
+        upgradeArtworkUrl(steamData?.header_image, 'card') ||
+        previewItem.thumbFallback ||
+        null,
       backdropHeroUrl:
-        previewItem.backdropHeroUrl || upgradeArtworkUrl(steamData?.header_image, 'hero'),
+        previewItem.backdropHeroUrl ||
+        upgradeArtworkUrl(steamData?.header_image, 'hero') ||
+        steamData?.header_image ||
+        null,
     }
   }
 
   const wd = await fetchWikidataGameClaims(previewItem.wikidataId, previewItem.title)
+  const inferredPlatforms = extractGamePlatformsFromText(previewItem.overview)
+  const inferredGenres = extractGameGenresFromText(previewItem.overview)
   return {
     id: previewItem.uid,
     source: previewItem.source || 'wikipedia-game',
@@ -534,8 +562,17 @@ export async function fetchGameDetails(previewItem, settings) {
         ? wd.platforms
         : previewItem.platforms?.length > 0
           ? previewItem.platforms
-          : ['PS5', 'PC'],
-    genres: wd?.genres?.length > 0 ? wd.genres : previewItem.genres || ['Action'],
+          : inferredPlatforms.length > 0
+            ? inferredPlatforms
+            : ['PC'],
+    genres:
+      wd?.genres?.length > 0
+        ? wd.genres
+        : previewItem.genres?.length > 0
+          ? previewItem.genres
+          : inferredGenres.length > 0
+            ? inferredGenres
+            : ['Action'],
     overview: previewItem.overview || 'No synopsis available.',
     cast: wd?.developers || [],
     posterUrl: previewItem.posterUrl,
@@ -551,17 +588,57 @@ export async function enrichGameMetadata(draft, settings, options = {}) {
   const force = Boolean(options?.force)
 
   try {
-    const searchRes = await searchGames(searchTitle, settings)
-    const candidates = Array.isArray(searchRes?.results) ? searchRes.results : []
-    if (candidates.length === 0) return draft
+    let details = null
+    if (
+      (draft.source === 'steam' && /^\d+$/.test(String(draft.externalId || '').trim())) ||
+      (draft.source === 'rawg' && draft.externalId)
+    ) {
+      details = await fetchGameDetails(
+        {
+          uid: draft.id,
+          source: draft.source,
+          externalId: draft.externalId,
+          title: searchTitle,
+          releaseYear: draft.releaseYear || '',
+          platforms: draft.platforms || [],
+          genres: draft.genres || [],
+          overview: draft.overview || '',
+          posterUrl: isCrossMediaCorruptedUrl(draft.posterUrl, 'games') ? null : draft.posterUrl,
+          backdropCardUrl: isCrossMediaCorruptedUrl(draft.backdropCardUrl, 'games')
+            ? null
+            : draft.backdropCardUrl,
+          backdropHeroUrl: isCrossMediaCorruptedUrl(draft.backdropHeroUrl, 'games')
+            ? null
+            : draft.backdropHeroUrl,
+        },
+        settings
+      )
+    } else {
+      const searchRes = await searchGames(searchTitle, settings)
+      const candidates = Array.isArray(searchRes?.results) ? searchRes.results : []
+      if (candidates.length === 0) return draft
 
-    const targetTitle = searchTitle.toLowerCase()
-    const bestMatch =
-      candidates.find((c) => c.title.toLowerCase() === targetTitle && (c.posterUrl || c.backdropCardUrl)) ||
-      candidates.find((c) => c.posterUrl || c.backdropCardUrl) ||
-      candidates[0]
+      const targetTitle = searchTitle.toLowerCase()
+      const targetYear = String(draft.releaseYear || '').trim()
+      const bestMatch =
+        (targetYear
+          ? candidates.find(
+              (c) =>
+                c.title.toLowerCase() === targetTitle &&
+                String(c.releaseYear || '').trim() === targetYear &&
+                (c.posterUrl || c.backdropCardUrl)
+            )
+          : null) ||
+        candidates.find(
+          (c) => c.title.toLowerCase() === targetTitle && (c.posterUrl || c.backdropCardUrl)
+        ) ||
+        candidates.find((c) => c.posterUrl || c.backdropCardUrl) ||
+        candidates[0]
 
-    const details = await fetchGameDetails(bestMatch, settings)
+      details = await fetchGameDetails(bestMatch, settings)
+    }
+
+    if (!details) return draft
 
     const posterCorrupt = force || isCrossMediaCorruptedUrl(draft.posterUrl, 'games')
     const cardCorrupt = force || isCrossMediaCorruptedUrl(draft.backdropCardUrl, 'games')
@@ -594,10 +671,15 @@ export async function enrichGameMetadata(draft, settings, options = {}) {
         !force &&
         draft.overview &&
         draft.overview !== 'Personal game archive entry.' &&
-        draft.overview !== 'No synopsis available.'
+        draft.overview !== 'No synopsis available.' &&
+        draft.overview !== 'PC video game on Steam.'
           ? draft.overview
           : details.overview || draft.overview || '',
-      posterUrl: cleanPoster || upgradeArtworkUrl(details.posterUrl, 'poster') || upgradeArtworkUrl(details.backdropCardUrl, 'poster') || null,
+      posterUrl:
+        cleanPoster ||
+        upgradeArtworkUrl(details.posterUrl, 'poster') ||
+        upgradeArtworkUrl(details.backdropCardUrl, 'poster') ||
+        null,
       backdropCardUrl:
         cleanCard || upgradeArtworkUrl(details.backdropCardUrl, 'card') || null,
       backdropHeroUrl:

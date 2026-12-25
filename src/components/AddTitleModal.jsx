@@ -778,7 +778,7 @@ export function AddTitleModal({
                 <Heart
                   className={`h-3.5 w-3.5 ${isFavorite ? 'fill-rose-500 text-rose-500' : ''}`}
                 />
-                <span>Add to Picks</span>
+                <span>Hall of Fame</span>
               </button>
 
               {!saveToBucket && (
@@ -1496,6 +1496,7 @@ export function AddTitleModal({
                 <div className="space-y-2">
                   {results.map((entry) => {
                     const alreadySaved = existingIds.has(entry.uid)
+                    const alreadyInBucket = existingBucketIds?.has(entry.uid)
                     return (
                       <button
                         key={entry.uid}
@@ -1536,11 +1537,15 @@ export function AddTitleModal({
                                 </>
                               )}
                             </span>
-                            {alreadySaved && (
+                            {alreadySaved ? (
                               <span className="text-[11px] font-semibold text-emerald-400">
                                 Saved
                               </span>
-                            )}
+                            ) : alreadyInBucket ? (
+                              <span className="text-[11px] font-semibold text-amber-300">
+                                In Bucket
+                              </span>
+                            ) : null}
                           </div>
 
                           <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[#999999]">

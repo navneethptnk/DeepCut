@@ -541,7 +541,11 @@ export function CategoriesView({
                 <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overscroll-x-contain sm:flex-wrap sm:overflow-visible">
                   {[
                     { id: 'all', label: 'All', Icon: null },
-                    { id: 'comfort', label: 'Comfort Space', Icon: Coffee },
+                    {
+                      id: 'comfort',
+                      label: isGames ? 'Comfort & Replayables' : 'Comfort Space',
+                      Icon: Coffee,
+                    },
                     { id: 'hall_of_fame', label: 'Hall of Fame', Icon: Heart },
                   ].map((pill) => {
                     const active = quickFilter === pill.id

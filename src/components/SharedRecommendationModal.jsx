@@ -12,6 +12,7 @@ export function SharedRecommendationModal({
   item,
   isAuthenticated,
   alreadySaved = false,
+  alreadyInArchive = false,
   onSaveToBucket,
   onSignInToSave,
   onDismiss,
@@ -147,11 +148,16 @@ export function SharedRecommendationModal({
             {isAuthenticated ? (
               <button
                 type="button"
-                disabled={alreadySaved}
+                disabled={alreadySaved || alreadyInArchive}
                 onClick={() => onSaveToBucket(item)}
                 className="inline-flex items-center gap-1.5 border border-[#FF2A2A] bg-[#E50914] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#FF2A2A] disabled:border-emerald-500 disabled:bg-[#000000] disabled:text-emerald-300"
               >
-                {alreadySaved ? (
+                {alreadyInArchive ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" />
+                    <span>In Archive</span>
+                  </>
+                ) : alreadySaved ? (
                   <>
                     <Check className="h-3.5 w-3.5" />
                     <span>In Bucket List</span>

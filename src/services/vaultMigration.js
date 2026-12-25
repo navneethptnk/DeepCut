@@ -653,7 +653,13 @@ function parseGenericCsv(rows, path, defaultUnratedTier) {
     lowerPath.includes('backloggd') ||
     lowerPath.includes('steam') ||
     headersLower.includes('game') ||
+    headersLower.includes('platform') ||
     headersLower.includes('platforms') ||
+    headersLower.includes('developer') ||
+    headersLower.includes('developers') ||
+    headersLower.includes('esrb') ||
+    headersLower.includes('playtime') ||
+    headersLower.includes('appid') ||
     headersLower.includes('steam app id')
 
   const cinemaArchive = []
@@ -694,11 +700,11 @@ function parseGenericCsv(rows, path, defaultUnratedTier) {
     const imdbId = getField(row, ['IMDb ID', 'IMDB', 'Const'])
     const validImdb = /^tt\d+$/i.test(imdbId) ? imdbId : ''
     const tmdbId = getField(row, ['TMDB ID', 'TMDB'])
-    const steamId = getField(row, ['Steam App ID', 'SteamID', 'AppID'])
+    const steamId = getField(row, ['Steam App ID', 'SteamID', 'AppID', 'Steam AppID'])
 
     const dateWatched = isBucket
       ? ''
-      : parseIsoDate(getField(row, ['Watched Date', 'Date Watched', 'Date Rated', 'Date', 'Completed']))
+      : parseIsoDate(getField(row, ['Watched Date', 'Date Watched', 'Date Rated', 'Date', 'Completed', 'Played Date']))
 
     const platforms = getField(row, ['Platforms', 'Platform'])
       .split(/[,;|]/)
@@ -710,6 +716,15 @@ function parseGenericCsv(rows, path, defaultUnratedTier) {
       .map((g) => g.trim())
       .filter(Boolean)
       .slice(0, 4)
+
+    const cast = getField(row, isGame ? ['Developers', 'Developer', 'Studio', 'Cast'] : ['Cast', 'Directors', 'Director'])
+      .split(/[,;|]/)
+      .map((c) => c.trim())
+      .filter(Boolean)
+      .slice(0, 4)
+
+    const certification = getField(row, ['ESRB', 'Certification', 'Age Rating']).trim().toUpperCase()
+    const runtimeDisplay = getField(row, isGame ? ['Playtime', 'Hours', 'Runtime'] : ['Runtime', 'Duration']).trim()
 
     const item = normalizeItem(
       {
@@ -729,8 +744,11 @@ function parseGenericCsv(rows, path, defaultUnratedTier) {
         mediaType,
         title,
         releaseYear,
+        certification,
+        runtimeDisplay,
         platforms,
         genres,
+        cast,
         ratingTier,
         userRating,
         memoryNote: getField(row, ['Review', 'Notes', 'Memory Note', 'Comment', 'Comments']),
@@ -746,11 +764,15 @@ function parseGenericCsv(rows, path, defaultUnratedTier) {
         backdropCardUrl:
           !isGame && validImdb
             ? `https://images.metahub.space/background/medium/${validImdb}/img`
-            : null,
+            : steamId
+              ? `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${steamId}/capsule_616x353.jpg`
+              : null,
         backdropHeroUrl:
           !isGame && validImdb
             ? `https://images.metahub.space/background/large/${validImdb}/img`
-            : null,
+            : steamId
+              ? `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${steamId}/library_hero.jpg`
+              : null,
       },
       mediaType
     )

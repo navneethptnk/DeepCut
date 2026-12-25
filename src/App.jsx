@@ -501,17 +501,23 @@ export function App() {
         (url) => isCrossMediaCorruptedUrl(url, isGames ? 'games' : 'cinema')
       )
       const needsLandscapeBackdrop =
-        !isGames &&
-        (!item.backdropHeroUrl ||
-          !item.backdropCardUrl ||
-          item.backdropHeroUrl === item.posterUrl ||
-          item.backdropCardUrl === item.posterUrl ||
-          isLikelyPortraitUrl(item.backdropHeroUrl) ||
-          isLikelyPortraitUrl(item.backdropCardUrl))
+        !item.backdropHeroUrl ||
+        !item.backdropCardUrl ||
+        item.backdropHeroUrl === item.posterUrl ||
+        item.backdropCardUrl === item.posterUrl ||
+        (!isGames &&
+          (isLikelyPortraitUrl(item.backdropHeroUrl) ||
+            isLikelyPortraitUrl(item.backdropCardUrl)))
       const needsMetadata =
         !item.posterUrl ||
         !item.certification ||
-        (!isGames && (!item.runtimeDisplay || !item.originalLanguage))
+        (isGames
+          ? !item.overview ||
+            item.overview === 'PC video game on Steam.' ||
+            !item.releaseYear ||
+            !item.genres?.length ||
+            !item.platforms?.length
+          : !item.runtimeDisplay || !item.originalLanguage)
 
       if (hasCorruptedArt) {
         corruptedFirst.push(item)
@@ -865,10 +871,21 @@ export function App() {
     })
     if (normalized.isPinnedHero) setHeroOverrideId(normalized.id)
 
-    const wasInBucket = activeBucketItems.some((entry) => entry.id === normalized.id)
-    if (wasInBucket) {
-      setActiveBucketItems((prev) => prev.filter((entry) => entry.id !== normalized.id))
-      deleteVaultItem(section, 'bucket_list', userId, normalized.id).catch(() => {})
+    const normTitle = normalized.title.trim().toLowerCase()
+    const normYear = String(normalized.releaseYear || '').trim()
+    const bucketMatches = activeBucketItems.filter(
+      (entry) =>
+        entry.id === normalized.id ||
+        (entry.title.trim().toLowerCase() === normTitle &&
+          entry.mediaType === normalized.mediaType &&
+          (!normYear || !entry.releaseYear || String(entry.releaseYear).trim() === normYear))
+    )
+    if (bucketMatches.length > 0) {
+      const matchIds = new Set(bucketMatches.map((entry) => entry.id))
+      setActiveBucketItems((prev) => prev.filter((entry) => !matchIds.has(entry.id)))
+      for (const matchedEntry of bucketMatches) {
+        deleteVaultItem(section, 'bucket_list', userId, matchedEntry.id).catch(() => {})
+      }
     }
 
     showToast(`Saved "${normalized.title}" to your ${isGames ? 'games archive' : 'archive'}.`)
@@ -1600,6 +1617,19 @@ export function App() {
     setHideSharedForAuth(true)
   }, [])
 
+  const isSharedAlreadyInArchive = useMemo(() => {
+    if (!sharedItem) return false
+    const targetArchive = sharedItem.mediaType === 'game' ? gamesArchive : archive
+    const normTitle = sharedItem.title.trim().toLowerCase()
+    const normYear = String(sharedItem.releaseYear || '').trim()
+    return targetArchive.some(
+      (entry) =>
+        entry.title.trim().toLowerCase() === normTitle &&
+        entry.mediaType === sharedItem.mediaType &&
+        (!normYear || !entry.releaseYear || entry.releaseYear === normYear)
+    )
+  }, [sharedItem, archive, gamesArchive])
+
   const isSharedAlreadyInBucket = useMemo(() => {
     if (!sharedItem) return false
     if (sharedSaved) return true
@@ -1615,7 +1645,7 @@ export function App() {
   }, [sharedItem, sharedSaved, bucketList, gamesBucketList])
 
   const handleSaveSharedToBucket = (item) => {
-    if (!userId || isSharedAlreadyInBucket) return
+    if (!userId || isSharedAlreadyInBucket || isSharedAlreadyInArchive) return
     const targetSection = item.mediaType === 'game' ? 'games' : 'cinema'
     const defaultMediaType = targetSection === 'games' ? 'game' : 'movie'
     const setter = targetSection === 'games' ? setGamesBucketList : setBucketList
@@ -2195,6 +2225,7 @@ export function App() {
               item={sharedItem}
               isAuthenticated
               alreadySaved={isSharedAlreadyInBucket}
+              alreadyInArchive={isSharedAlreadyInArchive}
               onSaveToBucket={handleSaveSharedToBucket}
               onDismiss={handleDismissShared}
             />

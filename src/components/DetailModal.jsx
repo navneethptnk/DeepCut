@@ -448,7 +448,7 @@ export function DetailModal({
                     <Coffee
                       className={`h-4 w-4 ${item.isComfort ? 'text-amber-300' : 'text-[#888888]'}`}
                     />
-                    <span>Comfort Space</span>
+                    <span>{isGame ? 'Comfort & Replayables' : 'Comfort Space'}</span>
                   </span>
                   <span
                     className={`font-mono text-[10px] tracking-wider uppercase ${

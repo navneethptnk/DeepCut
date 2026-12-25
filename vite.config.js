@@ -2,6 +2,29 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 
+const apiProxy = {
+  '/api/imdb': {
+    target: 'https://v3.sg.media-imdb.com',
+    changeOrigin: true,
+    rewrite: (path) => path.replace(/^\/api\/imdb/, ''),
+  },
+  '/api/steam': {
+    target: 'https://store.steampowered.com/api',
+    changeOrigin: true,
+    rewrite: (path) => path.replace(/^\/api\/steam/, ''),
+  },
+  '/api/steam-store': {
+    target: 'https://store.steampowered.com',
+    changeOrigin: true,
+    rewrite: (path) => path.replace(/^\/api\/steam-store/, ''),
+  },
+  '/api/letterboxd': {
+    target: 'https://letterboxd.com',
+    changeOrigin: true,
+    rewrite: (path) => path.replace(/^\/api\/letterboxd/, ''),
+  },
+}
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   build: {
@@ -17,27 +40,9 @@ export default defineConfig({
     },
   },
   server: {
-    proxy: {
-      '/api/imdb': {
-        target: 'https://v3.sg.media-imdb.com',
-        changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/api\/imdb/, ''),
-      },
-      '/api/steam': {
-        target: 'https://store.steampowered.com/api',
-        changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/api\/steam/, ''),
-      },
-      '/api/steam-store': {
-        target: 'https://store.steampowered.com',
-        changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/api\/steam-store/, ''),
-      },
-      '/api/letterboxd': {
-        target: 'https://letterboxd.com',
-        changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/api\/letterboxd/, ''),
-      },
-    },
+    proxy: apiProxy,
+  },
+  preview: {
+    proxy: apiProxy,
   },
 })
