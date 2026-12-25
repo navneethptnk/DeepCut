@@ -60,14 +60,14 @@ export function HeroBillboard({
 
   return (
     <section className="relative mt-[calc(env(safe-area-inset-top)+3.5rem)] h-[64dvh] min-h-[440px] max-h-[820px] w-full overflow-hidden border-t border-b border-[#1A1A1A] bg-[#000000] sm:mt-[calc(env(safe-area-inset-top)+4.375rem)] md:mt-0 md:h-[78dvh] md:border-t-0">
-      <AnimatePresence mode="wait">
+      <AnimatePresence initial={false}>
         <motion.div
           key={`${item.id}-${isMobile ? 'm' : 'd'}`}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.55, ease: EASE }}
-          className="absolute inset-0"
+          transition={{ duration: 0.35, ease: EASE }}
+          className="absolute inset-0 will-change-[opacity]"
         >
           <CinemaImage
             src={primarySrc}
@@ -84,15 +84,15 @@ export function HeroBillboard({
 
       <div className="relative z-10 mx-auto flex h-full max-w-[1680px] flex-col justify-end px-4 pt-6 pb-7 sm:px-8 sm:pb-12 md:pt-24 lg:px-12 lg:pb-14">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-          <AnimatePresence mode="wait">
+          <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={item.id}
               data-tour="hero-feature"
-              initial={{ opacity: 0, y: 10 }}
+              initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.4, ease: EASE }}
-              className="max-w-xl border border-white/15 bg-[#000000]/58 p-4 backdrop-blur-[6px] sm:p-6 lg:p-7"
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.25, ease: EASE }}
+              className="max-w-xl border border-white/15 bg-[#000000]/72 p-4 will-change-[transform,opacity] md:bg-[#000000]/60 md:backdrop-blur-[6px] sm:p-6 lg:p-7"
             >
               <p className="text-xs font-medium tracking-wide text-[#A3A3A3] sm:text-sm">
                 {eyebrowParts.join(' · ')}

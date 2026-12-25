@@ -1,16 +1,39 @@
-import { useEffect, useState } from 'react'
+import { useSyncExternalStore } from 'react'
 import { getRatingDisplayPreference, RATING_DISPLAY_EVENT } from '../utils/ratings'
 
-export function useRatingDisplayMode() {
-  const [mode, setMode] = useState(() => getRatingDisplayPreference())
+let currentMode = getRatingDisplayPreference()
+const listeners = new Set()
+let initialized = false
 
-  useEffect(() => {
-    const onChange = (event) => {
-      setMode(event?.detail === 'ten' ? 'ten' : getRatingDisplayPreference())
+function ensureListener() {
+  if (initialized || typeof window === 'undefined') return
+  initialized = true
+  window.addEventListener(RATING_DISPLAY_EVENT, (event) => {
+    const next = event?.detail === 'ten' ? 'ten' : getRatingDisplayPreference()
+    if (next !== currentMode) {
+      currentMode = next
+      listeners.forEach((cb) => cb())
     }
-    window.addEventListener(RATING_DISPLAY_EVENT, onChange)
-    return () => window.removeEventListener(RATING_DISPLAY_EVENT, onChange)
-  }, [])
+  })
+}
 
-  return mode
+function subscribe(callback) {
+  ensureListener()
+  listeners.add(callback)
+  return () => {
+    listeners.delete(callback)
+  }
+}
+
+function getSnapshot() {
+  ensureListener()
+  return currentMode
+}
+
+function getServerSnapshot() {
+  return 'stars'
+}
+
+export function useRatingDisplayMode() {
+  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
 }

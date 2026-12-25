@@ -408,7 +408,7 @@ export function CategoriesView({
     else if (group.isStudio) setSelectedStudio(group.name)
     else if (group.isFranchise) setSelectedFranchise(group.name)
     else setSelectedGenres([group.name])
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    window.scrollTo({ top: 0, behavior: 'auto' })
   }
 
   const handleSavePlaylist = async ({ id, name, itemIds }) => {
@@ -534,7 +534,7 @@ export function CategoriesView({
       {browseMode === 'all_titles' ? (
         <>
           {/* Sticky Flat-2D Full Archive Filter/Sort Toolbar */}
-          <div className="sticky top-[calc(env(safe-area-inset-top)+3.5rem)] z-30 border-b border-[#1A1A1A] bg-[#000000]/95 backdrop-blur-sm sm:top-[calc(env(safe-area-inset-top)+4.375rem)]">
+          <div className="sticky top-[calc(env(safe-area-inset-top)+3.5rem)] z-30 border-b border-[#1A1A1A] bg-[#000000]/96 sm:top-[calc(env(safe-area-inset-top)+4.375rem)]">
             <div className="mx-auto max-w-[1680px] space-y-2 px-4 py-2.5 sm:space-y-2.5 sm:px-8 sm:py-3 lg:px-12">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 {/* Quick Filter Pills */}
@@ -744,7 +744,7 @@ export function CategoriesView({
                       onClick={() => {
                         setSortOrder(opt.id)
                         setVisibleGridCount(CATEGORY_GRID_PAGE_SIZE)
-                        setVisibleRowCount(INITIAL_ROWS)
+                        setVisibleRowCount(INITIAL_ROW_COUNT)
                       }}
                       aria-pressed={active}
                       className={`inline-flex items-center gap-1 border-r border-[#1A1A1A] px-2.5 py-1.5 text-[11px] font-semibold transition-colors last:border-r-0 ${
@@ -1177,7 +1177,7 @@ export function CategoriesView({
                         type="button"
                         onClick={() => {
                           setActivePlaylistId(pl.id)
-                          window.scrollTo({ top: 0, behavior: 'smooth' })
+                          window.scrollTo({ top: 0, behavior: 'auto' })
                         }}
                         className="group text-left"
                       >
@@ -1229,7 +1229,7 @@ export function CategoriesView({
                             type="button"
                             onClick={() => {
                               setActivePlaylistId(pl.id)
-                              window.scrollTo({ top: 0, behavior: 'smooth' })
+                              window.scrollTo({ top: 0, behavior: 'auto' })
                             }}
                             className="border border-[#242424] bg-[#000000] px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors hover:border-[#FF2A2A]"
                           >

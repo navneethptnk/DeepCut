@@ -874,10 +874,24 @@ function deriveGameCategories(item, genresLower, textBlob) {
     detected.add(franchise)
   }
 
-  return Array.from(detected)
+  return cacheAndReturn(Array.from(detected))
+}
+
+const facetsCache = new WeakMap()
+const categoriesCache = new WeakMap()
+
+function getLanguagesCacheKey(preferredLanguages) {
+  if (!Array.isArray(preferredLanguages) || preferredLanguages.length === 0) return ''
+  return preferredLanguages.join(',')
 }
 
 export function deriveItemFacets(item, preferredLanguages = []) {
+  const langKey = getLanguagesCacheKey(preferredLanguages)
+  let byLang = facetsCache.get(item)
+  if (byLang && byLang.has(langKey)) {
+    return byLang.get(langKey)
+  }
+
   const genresLower = (item.genres || []).map((g) => g.toLowerCase())
   const normTitle = normalizeStudioTitle(item.title)
   const textBlob = [
@@ -903,13 +917,19 @@ export function deriveItemFacets(item, preferredLanguages = []) {
     if (genres.length === 0) {
       genres.push(item.genres?.[0] || 'Action & Adventure')
     }
-    return {
+    const result = {
       industries: [],
       genres,
       studios: detectGameStudios(item, normTitle),
       franchises: detectGameFranchises(item, normTitle),
       isAnime: false,
     }
+    if (!byLang) {
+      byLang = new Map()
+      facetsCache.set(item, byLang)
+    }
+    byLang.set(langKey, result)
+    return result
   }
 
   const isAnime =
@@ -918,13 +938,19 @@ export function deriveItemFacets(item, preferredLanguages = []) {
     (item.customTags || []).some((t) => t.toLowerCase() === 'anime')
 
   if (isAnime) {
-    return {
+    const result = {
       industries: [],
       genres: ['Anime'],
       studios: [],
       franchises: [],
       isAnime: true,
     }
+    if (!byLang) {
+      byLang = new Map()
+      facetsCache.set(item, byLang)
+    }
+    byLang.set(langKey, result)
+    return result
   }
 
   const industry = getIndustryForLanguage(item.originalLanguage)
@@ -980,13 +1006,19 @@ export function deriveItemFacets(item, preferredLanguages = []) {
   // Keep preferred industries first when ordering
   industries.sort((a, b) => (preferredIndustrySet.has(b) ? 1 : 0) - (preferredIndustrySet.has(a) ? 1 : 0))
 
-  return {
+  const result = {
     industries,
     genres: Array.from(genresSet),
     studios,
     franchises,
     isAnime: false,
   }
+  if (!byLang) {
+    byLang = new Map()
+    facetsCache.set(item, byLang)
+  }
+  byLang.set(langKey, result)
+  return result
 }
 
 export function sortItemsByOrder(items, sortOrder = 'added') {
@@ -1007,6 +1039,21 @@ export function sortItemsByOrder(items, sortOrder = 'added') {
 }
 
 export function deriveItemCategories(item, preferredLanguages = []) {
+  const langKey = getLanguagesCacheKey(preferredLanguages)
+  let byLang = categoriesCache.get(item)
+  if (byLang && byLang.has(langKey)) {
+    return byLang.get(langKey)
+  }
+
+  const cacheAndReturn = (result) => {
+    if (!byLang) {
+      byLang = new Map()
+      categoriesCache.set(item, byLang)
+    }
+    byLang.set(langKey, result)
+    return result
+  }
+
   const genresLower = (item.genres || []).map((g) => g.toLowerCase())
   const textBlob = [
     item.title,
@@ -1020,7 +1067,7 @@ export function deriveItemCategories(item, preferredLanguages = []) {
     .toLowerCase()
 
   if (item.mediaType === 'game') {
-    return deriveGameCategories(item, genresLower, textBlob)
+    return cacheAndReturn(deriveGameCategories(item, genresLower, textBlob))
   }
 
   const isAnime =
@@ -1029,7 +1076,7 @@ export function deriveItemCategories(item, preferredLanguages = []) {
     (item.customTags || []).some((t) => t.toLowerCase() === 'anime')
 
   if (isAnime) {
-    return ['Anime']
+    return cacheAndReturn(['Anime'])
   }
 
   const detected = new Set()
@@ -1105,7 +1152,7 @@ export function deriveItemCategories(item, preferredLanguages = []) {
     }
   }
 
-  return Array.from(detected)
+  return cacheAndReturn(Array.from(detected))
 }
 
 export function buildCategoryGroups(items, preferredLanguages = [], sortOrder = 'added') {

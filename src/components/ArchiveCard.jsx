@@ -140,7 +140,7 @@ export const ArchiveCard = memo(function ArchiveCard({
     >
       <div
         onClick={handleCardClick}
-        className={`relative w-full cursor-pointer border bg-[#000000] transition-all duration-200 active:opacity-80 md:active:opacity-100 ${
+        className={`relative w-full cursor-pointer border bg-[#000000] transition-colors duration-200 active:opacity-80 md:active:opacity-100 ${
           expanded ? 'border-[#FF2A2A]' : 'border-[#1A1A1A] hover:border-[#444444]'
         }`}
       >
@@ -187,12 +187,12 @@ export const ArchiveCard = memo(function ArchiveCard({
           {expanded && !isMobile && (
             <motion.div
               key="hover-drawer"
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: 'auto' }}
-              exit={{ opacity: 0, height: 0 }}
-              transition={{ duration: 0.28, ease: EASE }}
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.18, ease: EASE }}
               onClick={(e) => e.stopPropagation()}
-              className="overflow-hidden bg-[#000000]"
+              className="absolute top-full right-[-1px] left-[-1px] z-50 border border-t-0 border-[#FF2A2A] bg-[#000000] will-change-[transform,opacity]"
             >
               <div className="p-3">
                 <div className="flex items-center justify-between gap-2">

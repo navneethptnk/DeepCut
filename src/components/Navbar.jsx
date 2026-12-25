@@ -40,6 +40,11 @@ export function Navbar({
   const isMobile = useIsMobile()
   const inputRef = useRef(null)
   const lastScrollY = useRef(0)
+  const rafRef = useRef(0)
+  const searchStateRef = useRef({ searchOpen: false, searchQuery: '' })
+  useEffect(() => {
+    searchStateRef.current = { searchOpen, searchQuery }
+  }, [searchOpen, searchQuery])
 
   useEffect(() => {
     const showNavbar = () => setHidden(false)
@@ -48,14 +53,17 @@ export function Navbar({
   }, [])
 
   useEffect(() => {
-    const handleScroll = () => {
+    const updateFromScroll = () => {
+      rafRef.current = 0
       const currentY = window.scrollY
       const delta = currentY - lastScrollY.current
+      const { searchOpen: isOpen, searchQuery: query } = searchStateRef.current
+
       setScrolled(currentY > 24)
 
       if (currentY <= 40) {
         setHidden(false)
-      } else if (delta > 6 && currentY > 80 && !searchOpen && !searchQuery) {
+      } else if (delta > 6 && currentY > 80 && !isOpen && !query) {
         setHidden(true)
       } else if (delta < -6) {
         setHidden(false)
@@ -64,10 +72,18 @@ export function Navbar({
       lastScrollY.current = currentY
     }
 
-    handleScroll()
+    const handleScroll = () => {
+      if (rafRef.current) return
+      rafRef.current = window.requestAnimationFrame(updateFromScroll)
+    }
+
+    updateFromScroll()
     window.addEventListener('scroll', handleScroll, { passive: true })
-    return () => window.removeEventListener('scroll', handleScroll)
-  }, [searchOpen, searchQuery])
+    return () => {
+      window.removeEventListener('scroll', handleScroll)
+      if (rafRef.current) window.cancelAnimationFrame(rafRef.current)
+    }
+  }, [])
 
   useEffect(() => {
     if (searchOpen) inputRef.current?.focus()
@@ -88,13 +104,13 @@ export function Navbar({
   return (
     <header
       inert={hidden || undefined}
-      className={`fixed top-0 right-0 left-0 z-40 w-full pt-[env(safe-area-inset-top)] transition-all duration-400 ease-out ${
+      className={`fixed top-0 right-0 left-0 z-40 w-full pt-[env(safe-area-inset-top)] will-change-transform transition-[transform,opacity,background-color,border-color] duration-250 ease-out ${
         hidden
           ? '-translate-y-full opacity-0 pointer-events-none'
           : 'translate-y-0 opacity-100'
       } ${
         scrolled
-          ? 'border-b border-[#1A1A1A] bg-[#000000]/85 backdrop-blur-sm'
+          ? 'border-b border-[#1A1A1A] bg-[#000000]/94 md:bg-[#000000]/88 md:backdrop-blur-sm'
           : 'border-b border-transparent bg-gradient-to-b from-[#000000]/90 via-[#000000]/50 to-transparent'
       }`}
     >

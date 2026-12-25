@@ -1,8 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, ChevronLeft, ChevronRight, Share2 } from 'lucide-react'
 import { ArchiveCard } from './ArchiveCard'
 
-export function CarouselRow({
+const INITIAL_METRICS = {
+  canScrollLeft: false,
+  canScrollRight: false,
+  pageCount: 1,
+  activePage: 0,
+}
+
+export const CarouselRow = memo(function CarouselRow({
   title,
   items,
   maxItems = null,
@@ -18,10 +25,8 @@ export function CarouselRow({
   onLongPress,
 }) {
   const scrollerRef = useRef(null)
-  const [canScrollLeft, setCanScrollLeft] = useState(false)
-  const [canScrollRight, setCanScrollRight] = useState(false)
-  const [pageCount, setPageCount] = useState(1)
-  const [activePage, setActivePage] = useState(0)
+  const rafRef = useRef(0)
+  const [scrollMetrics, setScrollMetrics] = useState(INITIAL_METRICS)
   const [cardExpanded, setCardExpanded] = useState(false)
 
   const visibleItems = useMemo(
@@ -31,27 +36,63 @@ export function CarouselRow({
   const hasOverflow = items.length > visibleItems.length
   const showViewMore = Boolean(onViewMore && (hasOverflow || alwaysShowViewMore))
 
-  const syncScrollMetrics = useCallback(() => {
+  const measureScrollMetrics = useCallback(() => {
+    rafRef.current = 0
     const el = scrollerRef.current
     if (!el) return
     const { scrollLeft, scrollWidth, clientWidth } = el
-    setCanScrollLeft(scrollLeft > 12)
-    setCanScrollRight(scrollLeft + clientWidth < scrollWidth - 12)
+    const nextLeft = scrollLeft > 12
+    const nextRight = scrollLeft + clientWidth < scrollWidth - 12
 
+    let nextPageCount = 1
+    let nextActivePage = 0
     if (clientWidth > 0) {
-      const total = Math.max(1, Math.ceil(scrollWidth / (clientWidth * 0.88)))
-      setPageCount(total)
+      nextPageCount = Math.max(1, Math.ceil(scrollWidth / (clientWidth * 0.88)))
       const maxScroll = Math.max(1, scrollWidth - clientWidth)
       const ratio = Math.min(1, Math.max(0, scrollLeft / maxScroll))
-      setActivePage(Math.min(total - 1, Math.round(ratio * (total - 1))))
+      nextActivePage = Math.min(nextPageCount - 1, Math.round(ratio * (nextPageCount - 1)))
     }
+
+    setScrollMetrics((prev) => {
+      if (
+        prev.canScrollLeft === nextLeft &&
+        prev.canScrollRight === nextRight &&
+        prev.pageCount === nextPageCount &&
+        prev.activePage === nextActivePage
+      ) {
+        return prev
+      }
+      return {
+        canScrollLeft: nextLeft,
+        canScrollRight: nextRight,
+        pageCount: nextPageCount,
+        activePage: nextActivePage,
+      }
+    })
   }, [])
 
+  const scheduleScrollSync = useCallback(() => {
+    if (rafRef.current) return
+    rafRef.current = window.requestAnimationFrame(measureScrollMetrics)
+  }, [measureScrollMetrics])
+
   useEffect(() => {
-    syncScrollMetrics()
-    window.addEventListener('resize', syncScrollMetrics)
-    return () => window.removeEventListener('resize', syncScrollMetrics)
-  }, [visibleItems.length, hasOverflow, syncScrollMetrics])
+    measureScrollMetrics()
+    const el = scrollerRef.current
+    if (typeof ResizeObserver !== 'undefined' && el) {
+      const ro = new ResizeObserver(scheduleScrollSync)
+      ro.observe(el)
+      return () => {
+        ro.disconnect()
+        if (rafRef.current) window.cancelAnimationFrame(rafRef.current)
+      }
+    }
+    window.addEventListener('resize', scheduleScrollSync, { passive: true })
+    return () => {
+      window.removeEventListener('resize', scheduleScrollSync)
+      if (rafRef.current) window.cancelAnimationFrame(rafRef.current)
+    }
+  }, [visibleItems.length, hasOverflow, measureScrollMetrics, scheduleScrollSync])
 
   const scrollByDirection = (direction) => {
     const el = scrollerRef.current
@@ -62,6 +103,8 @@ export function CarouselRow({
       behavior: 'smooth',
     })
   }
+
+  const { canScrollLeft, canScrollRight, pageCount, activePage } = scrollMetrics
 
   if (!items || items.length === 0) {
     if (!emptyMessage) return null
@@ -172,8 +215,8 @@ export function CarouselRow({
       <div className="relative mx-auto max-w-[1680px]">
         <div
           ref={scrollerRef}
-          onScroll={syncScrollMetrics}
-          className={`no-scrollbar flex snap-x snap-proximity gap-3 overflow-x-auto overscroll-x-contain px-4 pt-3 pb-2 scroll-pl-4 sm:px-8 sm:scroll-pl-8 lg:px-12 lg:scroll-pl-12 ${
+          onScroll={scheduleScrollSync}
+          className={`no-scrollbar flex snap-x snap-proximity gap-3 overflow-x-auto overscroll-x-contain px-4 pt-3 pb-2 scroll-pl-4 sm:px-8 sm:scroll-pl-8 md:snap-none lg:px-12 lg:scroll-pl-12 ${
             cardExpanded ? 'md:pb-44 md:-mb-44' : ''
           }`}
         >
@@ -206,4 +249,4 @@ export function CarouselRow({
       </div>
     </section>
   )
-}
+})

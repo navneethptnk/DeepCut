@@ -100,7 +100,7 @@ export function SharedListView({
 
   return (
     <div className="min-h-dvh bg-[#000000] text-white">
-      <header className="sticky top-0 z-30 border-b border-[#1A1A1A] bg-[#000000]/95 pt-[env(safe-area-inset-top)] backdrop-blur-sm">
+      <header className="sticky top-0 z-30 border-b border-[#1A1A1A] bg-[#000000]/96 pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex h-14 max-w-[1680px] items-center justify-between gap-3 px-4 sm:h-[70px] sm:px-8 lg:px-12">
           <button
             type="button"

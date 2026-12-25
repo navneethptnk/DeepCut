@@ -1,27 +1,56 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'framer-motion'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion'
 import { ArrowRight, SearchX } from 'lucide-react'
-import { AddTitleModal } from './components/AddTitleModal'
 import { ArchiveCard } from './components/ArchiveCard'
-import { ArchiveSpaceView } from './components/ArchiveSpaceView'
-import { AuthScreen } from './components/AuthScreen'
 import { BucketListSection } from './components/BucketListSection'
 import { CarouselRow } from './components/CarouselRow'
-import { CategoriesView } from './components/CategoriesView'
 import { DeepCutLoader } from './components/DeepCutLoader'
-import { DetailModal } from './components/DetailModal'
 import { EmptyState } from './components/EmptyState'
 import { HeroBillboard } from './components/HeroBillboard'
-import { MigrationModal } from './components/MigrationModal'
 import { MobileBottomNav } from './components/MobileBottomNav'
 import { Navbar } from './components/Navbar'
-import { OnboardingWalkthrough } from './components/OnboardingWalkthrough'
-import { RapidBackfillModal } from './components/RapidBackfillModal'
-import { SettingsModal } from './components/SettingsModal'
-import { ShareModal } from './components/ShareModal'
-import { SharedListView } from './components/SharedListView'
-import { SharedRecommendationModal } from './components/SharedRecommendationModal'
-import { TouchActionSheet } from './components/TouchActionSheet'
+
+const AddTitleModal = lazy(() =>
+  import('./components/AddTitleModal').then((m) => ({ default: m.AddTitleModal }))
+)
+const ArchiveSpaceView = lazy(() =>
+  import('./components/ArchiveSpaceView').then((m) => ({ default: m.ArchiveSpaceView }))
+)
+const AuthScreen = lazy(() =>
+  import('./components/AuthScreen').then((m) => ({ default: m.AuthScreen }))
+)
+const CategoriesView = lazy(() =>
+  import('./components/CategoriesView').then((m) => ({ default: m.CategoriesView }))
+)
+const DetailModal = lazy(() =>
+  import('./components/DetailModal').then((m) => ({ default: m.DetailModal }))
+)
+const MigrationModal = lazy(() =>
+  import('./components/MigrationModal').then((m) => ({ default: m.MigrationModal }))
+)
+const OnboardingWalkthrough = lazy(() =>
+  import('./components/OnboardingWalkthrough').then((m) => ({ default: m.OnboardingWalkthrough }))
+)
+const RapidBackfillModal = lazy(() =>
+  import('./components/RapidBackfillModal').then((m) => ({ default: m.RapidBackfillModal }))
+)
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+)
+const ShareModal = lazy(() =>
+  import('./components/ShareModal').then((m) => ({ default: m.ShareModal }))
+)
+const SharedListView = lazy(() =>
+  import('./components/SharedListView').then((m) => ({ default: m.SharedListView }))
+)
+const SharedRecommendationModal = lazy(() =>
+  import('./components/SharedRecommendationModal').then((m) => ({
+    default: m.SharedRecommendationModal,
+  }))
+)
+const TouchActionSheet = lazy(() =>
+  import('./components/TouchActionSheet').then((m) => ({ default: m.TouchActionSheet }))
+)
 import {
   clearVault,
   createSharedList,
@@ -208,6 +237,8 @@ export function App() {
   const activeUserIdRef = useRef(userId)
   const archiveRef = useRef(archive)
   const gamesArchiveRef = useRef(gamesArchive)
+  const sectionRef = useRef(section)
+  const heroOverrideIdRef = useRef(heroOverrideId)
   useEffect(() => {
     activeUserIdRef.current = userId
   }, [userId])
@@ -217,6 +248,28 @@ export function App() {
   useEffect(() => {
     gamesArchiveRef.current = gamesArchive
   }, [gamesArchive])
+  useEffect(() => {
+    sectionRef.current = section
+  }, [section])
+  useEffect(() => {
+    heroOverrideIdRef.current = heroOverrideId
+  }, [heroOverrideId])
+
+  useEffect(() => {
+    if (!userId || hydratedUserId !== userId || typeof window === 'undefined') return undefined
+    const prefetch = () => {
+      import('./components/DetailModal').catch(() => {})
+      import('./components/AddTitleModal').catch(() => {})
+      import('./components/CategoriesView').catch(() => {})
+      import('./components/TouchActionSheet').catch(() => {})
+    }
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(prefetch, { timeout: 2500 })
+      return () => window.cancelIdleCallback(id)
+    }
+    const timer = window.setTimeout(prefetch, 1200)
+    return () => window.clearTimeout(timer)
+  }, [userId, hydratedUserId])
   const isGames = section === 'games'
   const activeItems = isGames ? gamesArchive : archive
   const setActiveItems = isGames ? setGamesArchive : setArchive
@@ -430,7 +483,7 @@ export function App() {
       setDetailState(null)
       setTouchSheetItemId(null)
       navigateToSectionHistory(nextSection, targetPath)
-      window.scrollTo({ top: 0, behavior: 'smooth' })
+      window.scrollTo({ top: 0, behavior: 'auto' })
     },
     [section]
   )
@@ -576,27 +629,35 @@ export function App() {
     return activeItems
   }, [activeItems, activeTab, isGames])
 
+  const searchHaystackMap = useMemo(() => {
+    const map = new Map()
+    for (const item of tabFiltered) {
+      map.set(
+        item.id,
+        [
+          item.title,
+          item.releaseYear,
+          item.overview,
+          item.memoryNote,
+          getRatingTier(item.ratingTier).label,
+          ...deriveItemCategories(item),
+          ...(item.platforms || []),
+          ...item.genres,
+          ...item.cast,
+          ...item.customTags,
+        ]
+          .join(' ')
+          .toLowerCase()
+      )
+    }
+    return map
+  }, [tabFiltered])
+
   const searchFiltered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     if (!q) return tabFiltered
-    return tabFiltered.filter((item) => {
-      const haystack = [
-        item.title,
-        item.releaseYear,
-        item.overview,
-        item.memoryNote,
-        getRatingTier(item.ratingTier).label,
-        ...deriveItemCategories(item),
-        ...(item.platforms || []),
-        ...item.genres,
-        ...item.cast,
-        ...item.customTags,
-      ]
-        .join(' ')
-        .toLowerCase()
-      return haystack.includes(q)
-    })
-  }, [tabFiltered, searchQuery])
+    return tabFiltered.filter((item) => (searchHaystackMap.get(item.id) || '').includes(q))
+  }, [tabFiltered, searchQuery, searchHaystackMap])
 
   const heroPool = tabFiltered.length > 0 ? tabFiltered : activeItems
 
@@ -632,7 +693,7 @@ export function App() {
     const openCategories = (focus) => {
       setCategoriesInitialFocus(focus)
       setActiveTab('categories')
-      window.scrollTo({ top: 0, behavior: 'smooth' })
+      window.scrollTo({ top: 0, behavior: 'auto' })
     }
 
     return configuredShelves.map((shelf) => {
@@ -718,6 +779,18 @@ export function App() {
 
   const handleOpenDetails = useCallback((item, editMode = false, targetSection = null) => {
     setDetailState({ id: item.id, editMode, section: targetSection })
+  }, [])
+
+  const handleOpenCardDetails = useCallback((item) => {
+    setDetailState({ id: item.id, editMode: false, section: null })
+  }, [])
+
+  const handleOpenCardNote = useCallback((item) => {
+    setDetailState({ id: item.id, editMode: true, section: null })
+  }, [])
+
+  const handleLongPressCard = useCallback((item) => {
+    setTouchSheetItemId(item.id)
   }, [])
 
   const resolveVaultEntry = useCallback(
@@ -1058,35 +1131,39 @@ export function App() {
     })
   }
 
-  const handlePinToHero = (item) => {
-    if (!userId) return
-    const targetSection = item.mediaType === 'game' ? 'games' : 'cinema'
-    const defaultMediaType = targetSection === 'games' ? 'game' : 'movie'
-    const setter = targetSection === 'games' ? setGamesArchive : setArchive
-    const nextPinned = !item.isPinnedHero
+  const handlePinToHero = useCallback(
+    (item) => {
+      const currentUserId = activeUserIdRef.current
+      if (!currentUserId) return
+      const targetSection = item.mediaType === 'game' ? 'games' : 'cinema'
+      const defaultMediaType = targetSection === 'games' ? 'game' : 'movie'
+      const setter = targetSection === 'games' ? setGamesArchive : setArchive
+      const nextPinned = !item.isPinnedHero
 
-    setter((prev) =>
-      prev.map((entry) => ({
-        ...entry,
-        isPinnedHero: nextPinned ? entry.id === item.id : false,
-      }))
-    )
+      setter((prev) =>
+        prev.map((entry) => ({
+          ...entry,
+          isPinnedHero: nextPinned ? entry.id === item.id : false,
+        }))
+      )
 
-    if (nextPinned) {
-      if (targetSection === section) setHeroOverrideId(item.id)
-      showToast(`Pinned "${item.title}" to Hero.`)
-      pinVaultHero(targetSection, item.id).catch(() => {
-        showToast('Could not sync pinned hero.')
-      })
-    } else {
-      if (heroOverrideId === item.id) setHeroOverrideId(null)
-      showToast(`Unpinned "${item.title}" from Hero.`)
-      const updated = normalizeItem({ ...item, isPinnedHero: false }, defaultMediaType)
-      upsertVaultItem(targetSection, 'archive', userId, updated).catch(() => {
-        showToast('Could not unpin hero.')
-      })
-    }
-  }
+      if (nextPinned) {
+        if (targetSection === sectionRef.current) setHeroOverrideId(item.id)
+        showToast(`Pinned "${item.title}" to Hero.`)
+        pinVaultHero(targetSection, item.id).catch(() => {
+          showToast('Could not sync pinned hero.')
+        })
+      } else {
+        if (heroOverrideIdRef.current === item.id) setHeroOverrideId(null)
+        showToast(`Unpinned "${item.title}" from Hero.`)
+        const updated = normalizeItem({ ...item, isPinnedHero: false }, defaultMediaType)
+        upsertVaultItem(targetSection, 'archive', currentUserId, updated).catch(() => {
+          showToast('Could not unpin hero.')
+        })
+      }
+    },
+    [showToast]
+  )
 
   const handleRapidBackfillSaveArchive = useCallback(
     (rawItem, ratingTier, targetSection) => {
@@ -1188,39 +1265,51 @@ export function App() {
     [userId, settings, showToast]
   )
 
-  const handleToggleFavorite = (item) => {
-    if (!userId) return
-    const nextValue = !item.isFavorite
-    const defaultMediaType = isGames ? 'game' : 'movie'
-    const updated = normalizeItem({ ...item, isFavorite: nextValue }, defaultMediaType)
-    setActiveItems((prev) => applyUpsertToList(prev, updated, defaultMediaType, false))
-    showToast(
-      nextValue
-        ? `Featured "${item.title}" in Hall of Fame.`
-        : `Removed "${item.title}" from Hall of Fame.`
-    )
+  const handleToggleFavorite = useCallback(
+    (item) => {
+      const currentUserId = activeUserIdRef.current
+      if (!currentUserId) return
+      const targetSection = item.mediaType === 'game' ? 'games' : 'cinema'
+      const defaultMediaType = targetSection === 'games' ? 'game' : 'movie'
+      const setter = targetSection === 'games' ? setGamesArchive : setArchive
+      const nextValue = !item.isFavorite
+      const updated = normalizeItem({ ...item, isFavorite: nextValue }, defaultMediaType)
+      setter((prev) => applyUpsertToList(prev, updated, defaultMediaType, false))
+      showToast(
+        nextValue
+          ? `Featured "${item.title}" in Hall of Fame.`
+          : `Removed "${item.title}" from Hall of Fame.`
+      )
 
-    upsertVaultItem(section, 'archive', userId, updated).catch(() => {
-      showToast('Could not sync Hall of Fame toggle.')
-    })
-  }
+      upsertVaultItem(targetSection, 'archive', currentUserId, updated).catch(() => {
+        showToast('Could not sync Hall of Fame toggle.')
+      })
+    },
+    [showToast]
+  )
 
-  const handleToggleComfort = (item) => {
-    if (!userId) return
-    const nextValue = !item.isComfort
-    const defaultMediaType = isGames ? 'game' : 'movie'
-    const updated = normalizeItem({ ...item, isComfort: nextValue }, defaultMediaType)
-    setActiveItems((prev) => applyUpsertToList(prev, updated, defaultMediaType, false))
-    showToast(
-      nextValue
-        ? `Added "${item.title}" to ${isGames ? 'Comfort & Replayables' : 'Comfort Space'}.`
-        : `Removed "${item.title}" from ${isGames ? 'Comfort & Replayables' : 'Comfort Space'}.`
-    )
+  const handleToggleComfort = useCallback(
+    (item) => {
+      const currentUserId = activeUserIdRef.current
+      if (!currentUserId) return
+      const targetSection = item.mediaType === 'game' ? 'games' : 'cinema'
+      const defaultMediaType = targetSection === 'games' ? 'game' : 'movie'
+      const setter = targetSection === 'games' ? setGamesArchive : setArchive
+      const nextValue = !item.isComfort
+      const updated = normalizeItem({ ...item, isComfort: nextValue }, defaultMediaType)
+      setter((prev) => applyUpsertToList(prev, updated, defaultMediaType, false))
+      showToast(
+        nextValue
+          ? `Added "${item.title}" to ${targetSection === 'games' ? 'Comfort & Replayables' : 'Comfort Space'}.`
+          : `Removed "${item.title}" from ${targetSection === 'games' ? 'Comfort & Replayables' : 'Comfort Space'}.`
+      )
 
-    upsertVaultItem(section, 'archive', userId, updated).catch(() => {
-      showToast('Could not sync comfort toggle.')
-    })
-  }
+      upsertVaultItem(targetSection, 'archive', currentUserId, updated).catch(() => {
+        showToast('Could not sync comfort toggle.')
+      })
+    },
+    [showToast]
+  )
 
   const handleSaveBucketList = (newItem) => {
     if (!userId) return
@@ -1598,19 +1687,21 @@ export function App() {
 
   if (sharedListSlug) {
     return (
-      <>
-        <SharedListView
-          key={sharedListSlug}
-          slug={sharedListSlug}
-          isAuthenticated={Boolean(user)}
-          vaultReady={Boolean(!user || hydratedUserId === userId)}
-          archive={archive}
-          gamesArchive={gamesArchive}
-          bucketList={bucketList}
-          gamesBucketList={gamesBucketList}
-          onSaveToBucket={handleSaveListItemToBucket}
-          onExitList={handleExitSharedList}
-        />
+      <MotionConfig reducedMotion="user">
+        <Suspense fallback={<DeepCutLoader fullscreen size={56} label="DEEPCUT" />}>
+          <SharedListView
+            key={sharedListSlug}
+            slug={sharedListSlug}
+            isAuthenticated={Boolean(user)}
+            vaultReady={Boolean(!user || hydratedUserId === userId)}
+            archive={archive}
+            gamesArchive={gamesArchive}
+            bucketList={bucketList}
+            gamesBucketList={gamesBucketList}
+            onSaveToBucket={handleSaveListItemToBucket}
+            onExitList={handleExitSharedList}
+          />
+        </Suspense>
         <AnimatePresence>
           {toast && (
             <motion.div
@@ -1624,7 +1715,7 @@ export function App() {
             </motion.div>
           )}
         </AnimatePresence>
-      </>
+      </MotionConfig>
     )
   }
 
@@ -1634,20 +1725,24 @@ export function App() {
 
   if (!authSession) {
     return (
-      <>
-        <AuthScreen />
-        <AnimatePresence>
-          {sharedItem && !hideSharedForAuth && (
-            <SharedRecommendationModal
-              item={sharedItem}
-              isAuthenticated={false}
-              onSaveToBucket={() => {}}
-              onSignInToSave={handleSignInToSave}
-              onDismiss={handleDismissShared}
-            />
-          )}
-        </AnimatePresence>
-      </>
+      <MotionConfig reducedMotion="user">
+        <Suspense fallback={<DeepCutLoader fullscreen size={56} label="DEEPCUT" />}>
+          <AuthScreen />
+        </Suspense>
+        <Suspense fallback={null}>
+          <AnimatePresence>
+            {sharedItem && !hideSharedForAuth && (
+              <SharedRecommendationModal
+                item={sharedItem}
+                isAuthenticated={false}
+                onSaveToBucket={() => {}}
+                onSignInToSave={handleSignInToSave}
+                onDismiss={handleDismissShared}
+              />
+            )}
+          </AnimatePresence>
+        </Suspense>
+      </MotionConfig>
     )
   }
 
@@ -1658,7 +1753,8 @@ export function App() {
   const isFiltering = searchQuery.trim().length > 0
 
   return (
-    <div className="min-h-dvh bg-[#000000] text-white">
+    <MotionConfig reducedMotion="user">
+      <div className="min-h-dvh bg-[#000000] text-white">
       <Navbar
         section={section}
         onSectionChange={handleSectionChange}
@@ -1701,8 +1797,8 @@ export function App() {
             <HeroBillboard
               item={featuredHero}
               totalFeatured={heroPool.length}
-              onOpenDetails={(item) => handleOpenDetails(item, false)}
-              onEditNote={(item) => handleOpenDetails(item, true)}
+              onOpenDetails={handleOpenCardDetails}
+              onEditNote={handleOpenCardNote}
               onCycleHero={handleCycleHero}
               onShuffleHero={handleShuffleHero}
             />
@@ -1742,12 +1838,12 @@ export function App() {
                         key={item.id}
                         item={item}
                         gridMode
-                        onOpenDetails={(entry) => handleOpenDetails(entry, false)}
-                        onEditNote={(entry) => handleOpenDetails(entry, true)}
+                        onOpenDetails={handleOpenCardDetails}
+                        onEditNote={handleOpenCardNote}
                         onPinToHero={handlePinToHero}
                         onToggleFavorite={handleToggleFavorite}
                         onToggleComfort={handleToggleComfort}
-                        onLongPress={(entry) => setTouchSheetItemId(entry.id)}
+                        onLongPress={handleLongPressCard}
                       />
                     ))}
                   </div>
@@ -1766,31 +1862,39 @@ export function App() {
               )}
             </section>
           ) : activeTab === 'categories' ? (
-            <CategoriesView
-              key={`${section}-${categoriesInitialFocus?.quickFilter || 'none'}-${categoriesInitialFocus?.type || 'all'}-${categoriesInitialFocus?.name || 'none'}`}
-              section={section}
-              items={activeItems}
-              preferredLanguages={settings.preferredLanguages}
-              hallOfFameMode={
-                normalizeLandingShelves(settings.landingShelves).find(
-                  (s) => s.id === 'hall_of_fame'
-                )?.mode || 'favorites_or_perfect'
+            <Suspense
+              fallback={
+                <div className="flex min-h-[60dvh] items-center justify-center pt-20">
+                  <DeepCutLoader size={44} label="LOADING CATEGORIES" />
+                </div>
               }
-              initialFocus={categoriesInitialFocus}
-              playlists={playlists}
-              onCreatePlaylist={handleCreatePlaylist}
-              onUpdatePlaylist={handleUpdatePlaylist}
-              onDeletePlaylist={handleDeletePlaylist}
-              onCreateShareList={handleCreateShareList}
-              onToast={showToast}
-              onOpenDetails={(item) => handleOpenDetails(item, false)}
-              onEditNote={(item) => handleOpenDetails(item, true)}
-              onPinToHero={handlePinToHero}
-              onToggleFavorite={handleToggleFavorite}
-              onToggleComfort={handleToggleComfort}
-              onLongPress={(item) => setTouchSheetItemId(item.id)}
-              onOpenAdd={() => setAddState({ bucket: false })}
-            />
+            >
+              <CategoriesView
+                key={`${section}-${categoriesInitialFocus?.quickFilter || 'none'}-${categoriesInitialFocus?.type || 'all'}-${categoriesInitialFocus?.name || 'none'}`}
+                section={section}
+                items={activeItems}
+                preferredLanguages={settings.preferredLanguages}
+                hallOfFameMode={
+                  normalizeLandingShelves(settings.landingShelves).find(
+                    (s) => s.id === 'hall_of_fame'
+                  )?.mode || 'favorites_or_perfect'
+                }
+                initialFocus={categoriesInitialFocus}
+                playlists={playlists}
+                onCreatePlaylist={handleCreatePlaylist}
+                onUpdatePlaylist={handleUpdatePlaylist}
+                onDeletePlaylist={handleDeletePlaylist}
+                onCreateShareList={handleCreateShareList}
+                onToast={showToast}
+                onOpenDetails={handleOpenCardDetails}
+                onEditNote={handleOpenCardNote}
+                onPinToHero={handlePinToHero}
+                onToggleFavorite={handleToggleFavorite}
+                onToggleComfort={handleToggleComfort}
+                onLongPress={handleLongPressCard}
+                onOpenAdd={() => setAddState({ bucket: false })}
+              />
+            </Suspense>
           ) : activeTab === 'movie' ||
             activeTab === 'tv' ||
             activeTab === 'suggestions' ? (
@@ -1817,39 +1921,47 @@ export function App() {
                 </div>
               </section>
             ) : (
-              <ArchiveSpaceView
-                key={`${section}-${activeTab}`}
-                section={section}
-                title={
-                  activeTab === 'movie'
-                    ? 'My Movies'
-                    : activeTab === 'tv'
-                      ? 'My TV Shows'
-                      : isGames
-                        ? 'Recommended Games'
-                        : 'Comfort Space'
+              <Suspense
+                fallback={
+                  <div className="flex min-h-[60dvh] items-center justify-center pt-20">
+                    <DeepCutLoader size={44} label="LOADING" />
+                  </div>
                 }
-                subtitle={
-                  activeTab === 'suggestions' && !isGames
-                    ? 'Your comfort movies and shows for instant rewatches'
-                    : undefined
-                }
-                items={tabFiltered}
-                onOpenDetails={(item) => handleOpenDetails(item, false)}
-                onEditNote={(item) => handleOpenDetails(item, true)}
-                onPinToHero={handlePinToHero}
-                onToggleFavorite={handleToggleFavorite}
-                onToggleComfort={handleToggleComfort}
-                onLongPress={(item) => setTouchSheetItemId(item.id)}
-                onOpenAdd={() => setAddState({ bucket: false })}
-              />
+              >
+                <ArchiveSpaceView
+                  key={`${section}-${activeTab}`}
+                  section={section}
+                  title={
+                    activeTab === 'movie'
+                      ? 'My Movies'
+                      : activeTab === 'tv'
+                        ? 'My TV Shows'
+                        : isGames
+                          ? 'Recommended Games'
+                          : 'Comfort Space'
+                  }
+                  subtitle={
+                    activeTab === 'suggestions' && !isGames
+                      ? 'Your comfort movies and shows for instant rewatches'
+                      : undefined
+                  }
+                  items={tabFiltered}
+                  onOpenDetails={handleOpenCardDetails}
+                  onEditNote={handleOpenCardNote}
+                  onPinToHero={handlePinToHero}
+                  onToggleFavorite={handleToggleFavorite}
+                  onToggleComfort={handleToggleComfort}
+                  onLongPress={handleLongPressCard}
+                  onOpenAdd={() => setAddState({ bucket: false })}
+                />
+              </Suspense>
             )
           ) : (
             <motion.div
               key={`${section}-${activeTab}`}
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.28, ease: EASE }}
+              transition={{ duration: 0.24, ease: EASE }}
               className="mt-8 space-y-10 sm:mt-10 sm:space-y-12"
             >
               {landingRows.map((row) => (
@@ -1861,12 +1973,12 @@ export function App() {
                   alwaysShowViewMore={row.alwaysShowViewMore}
                   emptyMessage={row.emptyMessage}
                   onViewMore={row.onViewMore}
-                  onOpenDetails={(item) => handleOpenDetails(item, false)}
-                  onEditNote={(item) => handleOpenDetails(item, true)}
+                  onOpenDetails={handleOpenCardDetails}
+                  onEditNote={handleOpenCardNote}
                   onPinToHero={handlePinToHero}
                   onToggleFavorite={handleToggleFavorite}
                   onToggleComfort={handleToggleComfort}
-                  onLongPress={(item) => setTouchSheetItemId(item.id)}
+                  onLongPress={handleLongPressCard}
                 />
               ))}
 
@@ -1891,7 +2003,7 @@ export function App() {
                     onClick={() => {
                       setCategoriesInitialFocus({ quickFilter: 'all', allSort: 'recent' })
                       setActiveTab('categories')
-                      window.scrollTo({ top: 0, behavior: 'smooth' })
+                      window.scrollTo({ top: 0, behavior: 'auto' })
                     }}
                     className="inline-flex items-center gap-1.5 border border-[#242424] bg-[#000000] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:border-[#FF2A2A]"
                   >
@@ -1917,158 +2029,178 @@ export function App() {
         archiveCount={activeItems.length}
       />
 
-      <AnimatePresence>
-        {activeTouchSheetItem && (
-          <TouchActionSheet
-            item={activeTouchSheetItem}
-            onClose={() => setTouchSheetItemId(null)}
-            onOpenDetails={(item) => handleOpenDetails(item, false)}
-            onEditNote={(item) => handleOpenDetails(item, true)}
-            onPinToHero={handlePinToHero}
-            onToggleFavorite={handleToggleFavorite}
-            onToggleComfort={handleToggleComfort}
-            onShare={handleShareItem}
-            onChangeVerdict={(item, nextTier) =>
-              handleUpdateTitle(item.id, { ratingTier: nextTier })
-            }
-          />
-        )}
-      </AnimatePresence>
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {activeTouchSheetItem && (
+            <TouchActionSheet
+              item={activeTouchSheetItem}
+              onClose={() => setTouchSheetItemId(null)}
+              onOpenDetails={handleOpenCardDetails}
+              onEditNote={handleOpenCardNote}
+              onPinToHero={handlePinToHero}
+              onToggleFavorite={handleToggleFavorite}
+              onToggleComfort={handleToggleComfort}
+              onShare={handleShareItem}
+              onChangeVerdict={(item, nextTier) =>
+                handleUpdateTitle(item.id, { ratingTier: nextTier })
+              }
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
 
-      <AnimatePresence>
-        {activeDetailItem && (
-          <DetailModal
-            key={`${activeDetailItem.id}-${detailState?.editMode ? 'edit' : 'view'}`}
-            item={activeDetailItem}
-            listType={activeDetailMeta?.listType || 'archive'}
-            initialEditMode={detailState?.editMode}
-            playlists={playlists.filter(
-              (pl) => pl.section === (activeDetailMeta?.targetSection || section)
-            )}
-            onTogglePlaylistItem={handleTogglePlaylistItem}
-            onClose={() => setDetailState(null)}
-            onUpdate={handleUpdateTitle}
-            onRemove={handleRemoveTitle}
-            onPinToHero={handlePinToHero}
-            onShare={handleShareItem}
-            onRefreshMetadata={handleRefreshMetadata}
-          />
-        )}
-      </AnimatePresence>
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {activeDetailItem && (
+            <DetailModal
+              key={`${activeDetailItem.id}-${detailState?.editMode ? 'edit' : 'view'}`}
+              item={activeDetailItem}
+              listType={activeDetailMeta?.listType || 'archive'}
+              initialEditMode={detailState?.editMode}
+              playlists={playlists.filter(
+                (pl) => pl.section === (activeDetailMeta?.targetSection || section)
+              )}
+              onTogglePlaylistItem={handleTogglePlaylistItem}
+              onClose={() => setDetailState(null)}
+              onUpdate={handleUpdateTitle}
+              onRemove={handleRemoveTitle}
+              onPinToHero={handlePinToHero}
+              onShare={handleShareItem}
+              onRefreshMetadata={handleRefreshMetadata}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
 
-      <AnimatePresence>
-        {shareSheetItem && (
-          <ShareModal
-            item={shareSheetItem}
-            onClose={() => setShareSheetItem(null)}
-            onToast={showToast}
-          />
-        )}
-      </AnimatePresence>
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {shareSheetItem && (
+            <ShareModal
+              item={shareSheetItem}
+              onClose={() => setShareSheetItem(null)}
+              onToast={showToast}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
 
-      <AnimatePresence>
-        {addState && (
-          <AddTitleModal
-            key={`${section}-${addState.bucket ? 'bucket' : 'archive'}`}
-            section={section}
-            initialBucketMode={addState.bucket}
-            settings={settings}
-            existingIds={existingIds}
-            existingBucketIds={existingBucketIds}
-            onClose={() => setAddState(null)}
-            onSaveTitle={handleSaveTitle}
-            onSaveBucketList={handleSaveBucketList}
-            onOpenSettings={() => {
-              setAddState(null)
-              setSettingsOpen(true)
-            }}
-          />
-        )}
-      </AnimatePresence>
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {addState && (
+            <AddTitleModal
+              key={`${section}-${addState.bucket ? 'bucket' : 'archive'}`}
+              section={section}
+              initialBucketMode={addState.bucket}
+              settings={settings}
+              existingIds={existingIds}
+              existingBucketIds={existingBucketIds}
+              onClose={() => setAddState(null)}
+              onSaveTitle={handleSaveTitle}
+              onSaveBucketList={handleSaveBucketList}
+              onOpenSettings={() => {
+                setAddState(null)
+                setSettingsOpen(true)
+              }}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
 
-      <AnimatePresence>
-        {settingsOpen && (
-          <SettingsModal
-            section={section}
-            user={user}
-            settings={settings}
-            archiveCount={archive.length}
-            gamesCount={gamesArchive.length}
-            bucketCount={bucketList.length + gamesBucketList.length}
-            availableSpotlightCategories={availableSpotlightCategories}
-            onSaveSettings={handleSaveSettings}
-            onExportBackup={handleExportBackup}
-            onImportBackup={handleImportBackup}
-            onMigrateLegacyBackup={handleMigrateLegacyBackup}
-            onClearArchive={handleClearArchive}
-            onRestartOnboarding={() => {
-              setActiveTab('all')
-              setSearchQuery('')
-              setOnboardingOpen(true)
-            }}
-            onLaunchRapidBackfill={() => {
-              setIsRapidBackfillKickstart(false)
-              setIsRapidBackfillOpen(true)
-            }}
-            onOpenMigration={() => setMigrationOpen(true)}
-            onSignOut={handleSignOut}
-            onClose={() => setSettingsOpen(false)}
-          />
-        )}
-      </AnimatePresence>
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {settingsOpen && (
+            <SettingsModal
+              section={section}
+              user={user}
+              settings={settings}
+              archiveCount={archive.length}
+              gamesCount={gamesArchive.length}
+              bucketCount={bucketList.length + gamesBucketList.length}
+              availableSpotlightCategories={availableSpotlightCategories}
+              onSaveSettings={handleSaveSettings}
+              onExportBackup={handleExportBackup}
+              onImportBackup={handleImportBackup}
+              onMigrateLegacyBackup={handleMigrateLegacyBackup}
+              onClearArchive={handleClearArchive}
+              onRestartOnboarding={() => {
+                setActiveTab('all')
+                setSearchQuery('')
+                setOnboardingOpen(true)
+              }}
+              onLaunchRapidBackfill={() => {
+                setIsRapidBackfillKickstart(false)
+                setIsRapidBackfillOpen(true)
+              }}
+              onOpenMigration={() => setMigrationOpen(true)}
+              onSignOut={handleSignOut}
+              onClose={() => setSettingsOpen(false)}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
 
-      <AnimatePresence>
-        {migrationOpen && (
-          <MigrationModal
-            userId={userId}
-            archive={archive}
-            gamesArchive={gamesArchive}
-            bucketList={bucketList}
-            gamesBucketList={gamesBucketList}
-            onExecuteMigration={handleExecuteMigration}
-            onClose={() => setMigrationOpen(false)}
-          />
-        )}
-      </AnimatePresence>
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {migrationOpen && (
+            <MigrationModal
+              userId={userId}
+              archive={archive}
+              gamesArchive={gamesArchive}
+              bucketList={bucketList}
+              gamesBucketList={gamesBucketList}
+              onExecuteMigration={handleExecuteMigration}
+              onClose={() => setMigrationOpen(false)}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
 
-      <AnimatePresence>
-        {isRapidBackfillOpen && (
-          <RapidBackfillModal
-            initialSection={section}
-            isFirstTimeKickstart={isRapidBackfillKickstart}
-            settings={settings}
-            archive={archive}
-            gamesArchive={gamesArchive}
-            bucketList={bucketList}
-            gamesBucketList={gamesBucketList}
-            isDetailOpen={Boolean(activeDetailItem)}
-            onSaveSettings={handleSaveSettings}
-            onQuickSaveArchive={handleRapidBackfillSaveArchive}
-            onQuickSaveBucket={handleRapidBackfillSaveBucket}
-            onOpenSavedDetails={(savedItem, targetSection) =>
-              handleOpenDetails(savedItem, true, targetSection)
-            }
-            onClose={handleCloseRapidBackfill}
-          />
-        )}
-      </AnimatePresence>
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {isRapidBackfillOpen && (
+            <RapidBackfillModal
+              initialSection={section}
+              isFirstTimeKickstart={isRapidBackfillKickstart}
+              settings={settings}
+              archive={archive}
+              gamesArchive={gamesArchive}
+              bucketList={bucketList}
+              gamesBucketList={gamesBucketList}
+              isDetailOpen={Boolean(activeDetailItem)}
+              onSaveSettings={handleSaveSettings}
+              onQuickSaveArchive={handleRapidBackfillSaveArchive}
+              onQuickSaveBucket={handleRapidBackfillSaveBucket}
+              onOpenSavedDetails={(savedItem, targetSection) =>
+                handleOpenDetails(savedItem, true, targetSection)
+              }
+              onClose={handleCloseRapidBackfill}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
 
-      <OnboardingWalkthrough
-        open={onboardingOpen}
-        onClose={() => setOnboardingOpen(false)}
-      />
-
-      <AnimatePresence>
-        {sharedItem && (
-          <SharedRecommendationModal
-            item={sharedItem}
-            isAuthenticated
-            alreadySaved={isSharedAlreadyInBucket}
-            onSaveToBucket={handleSaveSharedToBucket}
-            onDismiss={handleDismissShared}
+      {onboardingOpen && (
+        <Suspense fallback={null}>
+          <OnboardingWalkthrough
+            open={onboardingOpen}
+            onClose={() => setOnboardingOpen(false)}
           />
-        )}
-      </AnimatePresence>
+        </Suspense>
+      )}
+
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {sharedItem && (
+            <SharedRecommendationModal
+              item={sharedItem}
+              isAuthenticated
+              alreadySaved={isSharedAlreadyInBucket}
+              onSaveToBucket={handleSaveSharedToBucket}
+              onDismiss={handleDismissShared}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
 
       <AnimatePresence>
         {toast && (
@@ -2083,7 +2215,8 @@ export function App() {
           </motion.div>
         )}
       </AnimatePresence>
-    </div>
+      </div>
+    </MotionConfig>
   )
 }
 
